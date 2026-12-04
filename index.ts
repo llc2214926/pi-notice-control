@@ -16,8 +16,8 @@ function displayText(text: string): string {
 
 export default function noticeControl(pi: ExtensionAPI): void {
   const version = /^([1-9]\d*)\.(0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(VERSION);
-  if (!version || version[0] !== VERSION || (version[1] === "1" && Number(version[2]) < 7)) {
-    throw new Error("pi-notice-control requires Pi >=1.7.0 (stable)");
+  if (!version || version[0] !== VERSION || (version[1] === "1" && Number(version[2]) < 8)) {
+    throw new Error("pi-notice-control requires Pi >=1.8.0 (stable)");
   }
 
   const configPath = join(getAgentDir(), "notice-control.json");

@@ -24,7 +24,7 @@
 
 ### 安装
 
-要求 **Pi >=1.7.0 正式版**，不支持更早版本。二/三级折叠已验证 Pi 1.7.0 的 TUI；其他布局无法接入时保留单条工具显示。Pi 直接加载 TypeScript，无需单独构建。
+要求 **Pi >=1.8.0 正式版**，不支持更早版本。二/三级折叠此前在 Pi 1.7.0 TUI 验证；升级后的 Pi 1.8.0 正式 TUI 验收尚未完成。其他布局无法接入时保留单条工具显示。Pi 直接加载 TypeScript，无需单独构建。
 
 #### 从 GitHub 全局安装（推荐）
 
@@ -240,7 +240,7 @@ Notification filtering and three-level folding for [Pi](https://pi.dev/). Simpli
 
 ### Installation
 
-Requires **stable Pi >=1.7.0**; earlier releases are unsupported. Group folding has been verified on the Pi 1.7.0 TUI; other layouts retain per-tool display if attachment is unavailable. No build or additional runtime dependency is required.
+Requires **stable Pi >=1.8.0**; earlier releases are unsupported. Group folding was verified on the Pi 1.7.0 TUI before the baseline changed; real-TUI acceptance on Pi 1.8.0 is pending. Other layouts retain per-tool display if attachment is unavailable. No build or additional runtime dependency is required.
 
 ```sh
 pi install git:github.com/llc2214926/pi-notice-control
