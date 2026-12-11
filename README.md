@@ -19,7 +19,7 @@
 - 连续 `read`、连续 `edit/write`、其他连续工具调用分别自动折为二级摘要；展开组后仍可单独展开工具。
 - 成功结果默认隐藏，也可配置最大显示行数；shell、`agent_browser`、`fetch`、`search` 系列的错误默认最多 5 行，shell 错误保留 `Command exited with code N`。
 - 展开工具后恢复原渲染器的完整显示；配置无效时停止过滤和精简，避免沿用旧的隐藏策略。
-- 任务完成、取消或失败时发送 macOS 桌面通知，加载默认开启；使用 `notify` 配置关闭或分别控制完成/中断通知。
+- 任务完成、最终失败或扩展后台任务自动停止时发送 macOS 桌面通知；加载默认开启，使用 `notify` 配置关闭或控制完成/中断通知。用户手动中断不通知。
 
 > 隐藏安全提醒不等于改变安全策略。示例只隐藏“允许所有域名”的通知，`allowedDomains: ["*"]` 仍然允许所有域名。
 
@@ -107,11 +107,22 @@ pi -e /absolute/path/to/pi-notice-control/index.ts
 
 只需要工具折叠时，可将 `rules` 设为 `[]`。**旧配置省略 `toolDisplay` 时保持原有行为，不自动启用工具精简。**
 
-**桌面通知**：仅在 macOS 的交互式 TUI 会话中默认开启，RPC、print/JSON 和后台子代理不弹出。设 `notify.enabled: false` 关闭；`notify.onCompleted` 控制完成通知，`notify.onInterrupted` 控制取消及失败通知。重试、工具错误和排队工作仍在继续时不会提前提示完成。
+**桌面通知**：仅在 macOS 的交互式 TUI 会话中默认开启，RPC、print/JSON 和后台子代理不弹出。设 `notify.enabled: false` 关闭；`notify.onCompleted` 控制完成通知，`notify.onInterrupted` 控制最终错误和扩展主动停止通知，用户手动中断不通知。重试、工具错误和排队工作仍在继续时不会提前提示完成。
+
+其他扩展可通过事件总线请求桌面通知；事件仍受以上配置开关限制：
+
+```ts
+pi.events.emit("pi-notice-control:notification", {
+  outcome: "aborted", // completed、aborted 或 error
+  title: "可用性测试已停止",
+  message: "已到截止时间，可用性测试自动停止。",
+});
+```
+
 
 首次使用直接调用 macOS 自带的 `osascript` 发送通知，不需要 Xcode Command Line Tools，也不会在缓存目录编译或安装 Swift 助手。macOS 可能会把通知权限归到当前终端或 `osascript`，请在“系统设置 → 通知”中允许对应来源；这个系统授权不能由扩展代替用户确认。专注模式或系统通知策略仍可能延迟横幅。
 
-通知只包含任务状态和会话名称（无名称时使用会话 ID），不包含模型回复或工具输出。
+- 通知正文只包含任务状态与会话名称，或扩展显式提供的通知内容；通知事件调用方应避免包含敏感信息。模型回复和工具输出不会自动发送。
 
 #### 工具显示
 
@@ -130,7 +141,7 @@ pi -e /absolute/path/to/pi-notice-control/index.ts
 | --- | --- | --- |
 | `notify.enabled` | `true` | 桌面通知总开关；`false` 不弹出任何系统通知 |
 | `notify.onCompleted` | `true` | 任务完成时（非中断）弹出系统通知 |
-| `notify.onInterrupted` | `true` | 任务中断时（用户取消、错误等）弹出系统通知 |
+| `notify.onInterrupted` | `true` | 最终错误或扩展主动停止时弹出系统通知；用户手动中断不通知 |
 
 - 行数必须是安全整数，按终端自动换行后的**实际显示行**计算。上限包含省略提示和退出码，不包含调用行及 Pi 外框留白。行数太少时优先显示正文或退出码，不额外显示省略提示；窄终端中退出码缩写为 `exit N`，其他单行可能被截短。
 - Bash / PowerShell 的完整输出保存失败时，折叠结果保留一行 `Could not save the full output: ...` 警告，即使 `maxLines: 0` 也可见。警告和退出码同时存在时至少显示两行；工具组及过程摘要显示 `output save failed N`，以警告色提示。
@@ -243,7 +254,7 @@ Reloaded keybindings, extensions, skills, prompts, themes, and context files
 - 查看通知详情时移除 ANSI 样式及部分控制字符；管理提示不进入历史。`/notices reload` 保留记录，Pi `/reload`、会话替换或退出清空记录。
 - 通知过滤支持 TUI / RPC 的 `ctx.ui.notify()`；工具折叠面向 TUI。无 UI 的 print/JSON 模式不接管。
 - 不过滤 Pi 内部提示、聊天消息、权限确认框、状态栏或桌面通知，不移除已显示的通知。`notify()` 没有来源信息，不能按来源扩展匹配。
-- macOS 桌面通知默认开启；仅在交互式 TUI 会话中生效，取消与失败均由 `notify.onInterrupted` 控制。
+- macOS 桌面通知默认开启；仅在交互式 TUI 会话中生效，`notify.onInterrupted` 控制最终错误和扩展主动停止通知；用户手动中断不通知。
 - 原生 `!` / `!!` 用户 shell 输出不受单条工具折叠或工具分组配置影响，但位于过程内时会随 `task process` 收起。图片不受单条文本行数限制，但会随整组收起；展开组恢复显示。没有可用工具渲染器的历史条目保留单条宿主显示。
 - 二/三级折叠依赖 Pi 的 TUI 布局；无法接入时保留单条折叠，不影响执行。
 - 其他扩展若提前保存或替换通知入口，可能绕过过滤；其他工具渲染器也可能影响最终显示。宿主接口变化时可能需要适配。
@@ -313,15 +324,27 @@ Only the personal `notice-control.json` is read, never project rules. Use strict
 | `collapseCommandErrors` | `true` | Fold shell, browser, fetch, and search errors; `false` uses the original error renderer |
 | `errorMaxLines` | `5` | Maximum collapsed error lines; minimum `1` preserves a shell exit status when present |
 
-Desktop notifications default to enabled on **macOS interactive TUI sessions**. RPC, print/JSON, and background subagents do not send them. Set `notify.enabled: false` to disable. `notify.onCompleted` controls completion; `notify.onInterrupted` controls cancellation and terminal errors. Notification delivery waits until retries, compaction, and queued work settle.
+Desktop notifications default to enabled on **macOS interactive TUI sessions**. RPC, print/JSON, and background subagents do not send them. Set `notify.enabled: false` to disable. `notify.onCompleted` controls completion; `notify.onInterrupted` controls final errors and explicit extension stop requests. Manual agent cancellation is silent. Notification delivery waits until retries, compaction, and queued work settle.
 
-macOS desktop notifications call the built-in `/usr/bin/osascript`; no Xcode Command Line Tools are required and no helper is compiled at runtime. macOS may list the notification source as the current terminal or `osascript`; allow that source in System Settings → Notifications. Focus mode and macOS policy can delay banners. Notifications contain only the task status and session name or ID.
+Extensions can request a desktop notification through the event bus; the request still obeys these settings:
+
+```ts
+pi.events.emit("pi-notice-control:notification", {
+  outcome: "aborted", // completed, aborted, or error
+  title: "Usability test stopped",
+  message: "The usability test stopped at its deadline.",
+});
+```
+
+macOS desktop notifications call the built-in `/usr/bin/osascript`; no Xcode Command Line Tools are required and no helper is compiled at runtime. macOS may list the notification source as the current terminal or `osascript`; allow that source in System Settings → Notifications. Focus mode and macOS policy can delay banners.
+
+Notification content contains the task status and session name, or text explicitly supplied by an extension. Extension authors should not include sensitive data; model replies and tool output are never sent automatically.
 
 | Notification field (`notify`) | Default | Behavior |
 | --- | --- | --- |
 | `enabled` | `true` | Desktop notification master switch; `false` suppresses all OS notifications |
 | `onCompleted` | `true` | Show a notification when the task completes |
-| `onInterrupted` | `true` | Show a notification when the task is interrupted |
+| `onInterrupted` | `true` | Show a notification for final errors and explicit extension stop requests; manual agent cancellation is silent |
 
 Limits count **wrapped terminal rows**, including the omission hint and exit status, excluding the call header and Pi's outer padding. Values must be safe integers (`maxLines >= 0`, `errorMaxLines >= 1`). When space is tight, content or exit status takes priority over the omission hint. Narrow terminals abbreviate the status to `exit N`; other single lines may be shortened.
 
@@ -400,7 +423,7 @@ Commands do not modify JSON. Configuration reload refreshes tool display immedia
 - Management notices do not enter history. Configuration reload preserves history; Pi reload, session replacement, and exit clear it.
 - Notification filtering supports TUI / RPC `ctx.ui.notify()`; tool folding targets TUI. Print/JSON modes without a UI are unaffected.
 - Internal Pi notices, chat messages, permission dialogs, status bars, and desktop notifications are not filtered. Already displayed notices cannot be removed. Source-extension matching is unavailable.
-- Task completion, cancellation, or final errors raise a native macOS desktop notification, enabled by default after loading and configurable via the `notify` section.
+- Task completion, final errors, and explicit extension requests for background-task notifications raise a native macOS notification. Notifications are enabled by default and configurable via `notify`; manual agent cancellation is silent.
 - Native `!` / `!!` shell output is unaffected by per-tool limits and tool grouping, but collapses with `task process` when inside a process. Images are outside per-tool text limits but are hidden with a collapsed group and restored on expansion. Historical tools without an available renderer keep host per-tool rendering.
 - Group folding depends on Pi's TUI layout; if attachment is unavailable, per-tool display and execution remain intact.
 - Other extensions that replace or retain notification hooks may bypass filtering; other tool renderers may affect the final display. Future host API changes may require adaptation.

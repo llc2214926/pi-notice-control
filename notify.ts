@@ -21,15 +21,36 @@ function displayText(text: string): string {
   return stripVTControlCharacters(text).replace(/\p{Cc}/gu, "").slice(0, 256);
 }
 
+type NotificationRequest = { outcome: AgentActivityOutcome; title: string; message: string };
+
+function isNotificationRequest(value: unknown): value is NotificationRequest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const request = value as Record<string, unknown>;
+  return (request.outcome === "completed" || request.outcome === "aborted" || request.outcome === "error")
+    && typeof request.title === "string"
+    && typeof request.message === "string";
+}
+
 export function registerNotifications(
   pi: ExtensionAPI,
   getConfig: () => NotifyConfig | undefined,
   getWarning: () => ExtensionUIContext["notify"] | undefined,
 ): void {
   let outcome: AgentActivityOutcome | undefined;
+  let sessionContext: ExtensionContext | undefined;
   let generation = 0;
   const warned = new Set<string>();
   const enabled = (ctx: ExtensionContext): boolean => process.platform === "darwin" && ctx.mode === "tui" && getConfig()?.enabled === true;
+  const sendOutcome = (finalOutcome: AgentActivityOutcome, ctx: ExtensionContext, request?: Pick<NotificationRequest, "title" | "message">): void => {
+    if (!enabled(ctx)) return;
+    const config = getConfig()!;
+    if (finalOutcome === "completed" ? !config.onCompleted : !config.onInterrupted) return;
+    const defaultTitle = finalOutcome === "completed" ? "任务已完成" : finalOutcome === "error" ? "任务失败" : "任务已中断";
+    const title = displayText(request?.title ?? defaultTitle);
+    const label = displayText(ctx.sessionManager.getSessionName() ?? ctx.sessionManager.getSessionId());
+    const message = displayText(request?.message ?? (label ? `${label}：${title}` : title));
+    if (title && message) void notify(["send", title, message]);
+  };
   const warn = (status: string, message: string): void => {
     if (warned.has(status)) return;
     warned.add(status);
@@ -47,23 +68,26 @@ export function registerNotifications(
     }
   };
 
+  pi.events.on("pi-notice-control:notification", (data) => {
+    if (sessionContext && isNotificationRequest(data)) sendOutcome(data.outcome, sessionContext, data);
+  });
   pi.on("session_start", (_event, ctx) => {
     generation++;
     outcome = undefined;
+    sessionContext = ctx;
     if (enabled(ctx)) void notify(["prepare"]);
   });
-  pi.on("session_shutdown", () => { generation++; outcome = undefined; });
+  pi.on("session_shutdown", () => { generation++; outcome = undefined; sessionContext = undefined; });
   pi.on("before_agent_start", () => { outcome = undefined; });
   pi.on("turn_end", (event) => { outcome = event.outcome; });
   pi.on("agent_before_settle", (event) => { outcome = event.outcome; });
   pi.on("agent_settled", (event, ctx) => {
-    const finalOutcome = event.aborted ? "aborted" : outcome;
+    if (event.aborted) {
+      outcome = undefined;
+      return;
+    }
+    const finalOutcome = outcome;
     outcome = undefined;
-    if (!enabled(ctx) || !finalOutcome) return;
-    const config = getConfig()!;
-    if (finalOutcome === "completed" ? !config.onCompleted : !config.onInterrupted) return;
-    const title = finalOutcome === "completed" ? "任务已完成" : finalOutcome === "error" ? "任务失败" : "任务已中断";
-    const label = displayText(ctx.sessionManager.getSessionName() ?? ctx.sessionManager.getSessionId());
-    void notify(["send", title, label ? `${label}：${title}` : title]);
+    if (finalOutcome) sendOutcome(finalOutcome, ctx);
   });
 }
