@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from "node:util";
 import { AssistantMessageComponent, SkillInvocationMessageComponent, UserMessageComponent, ToolExecutionComponent, type ExtensionAPI, type ExtensionContext, type ExtensionUIContext, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, MouseRegion, Spacer, Text, okhslColor, truncateToWidth, visibleWidth, type Component, type TuiMouseEvent, type TUI } from "@earendil-works/pi-tui";
+import { decorateMarkdownCodeBlocks, restoreMarkdownCodeBlocks } from "./code-blocks.ts";
 import type { ToolDisplayConfig } from "./rules.ts";
 import { fullOutputWarning, toolDisplayRenderer } from "./tool-display.ts";
 
@@ -265,12 +266,36 @@ class FoldGroup extends Container {
   }
 }
 
+function decorateAssistantMarkdown(component: Component, enabled: () => boolean, ui: ExtensionUIContext, seen = new WeakSet<Component>()): void {
+  if (seen.has(component)) return;
+  seen.add(component);
+  if (component instanceof AssistantMessageComponent) {
+    // SAFETY: validate Pi's private assistant content container before decorating its native text nodes.
+    const state = component as unknown as { contentContainer?: unknown };
+    if (state.contentContainer instanceof Container) {
+      for (const child of state.contentContainer.children) {
+        if (child instanceof Markdown) decorateMarkdownCodeBlocks(child, { enabled, theme: () => ui.theme, notify: () => ui.notify });
+      }
+    }
+    return;
+  }
+  if (component instanceof Container) for (const child of component.children) decorateAssistantMarkdown(child, enabled, ui, seen);
+}
+
+function restoreMarkdown(component: Component, seen = new WeakSet<Component>()): void {
+  if (seen.has(component)) return;
+  seen.add(component);
+  if (component instanceof Markdown) { restoreMarkdownCodeBlocks(component); return; }
+  if (component instanceof Container) for (const child of component.children) restoreMarkdown(child, seen);
+}
+
 export function attachToolGroups(
   chat: Container,
   ui: ExtensionUIContext,
   tui: TUI,
   getConfig: () => ToolDisplayConfig | undefined,
   expandedById = new Map<string, boolean>(),
+  markdownCodeBlocks: () => boolean = () => false,
 ) {
   const originalRender = chat.render;
   const originalMouse = chat.handleMouse;
@@ -322,7 +347,7 @@ export function attachToolGroups(
         if (!state || state.toolName === "todo") continue;
         if (!view.tools.has(component) && state.toolDefinition) {
           const original = state.toolDefinition;
-          const wrapped = toolDisplayRenderer(state.toolName, original, getConfig);
+          const wrapped = toolDisplayRenderer(state.toolName, original, getConfig, markdownCodeBlocks, () => ui.notify);
           if (!wrapped || !Object.getOwnPropertyDescriptor(component, "toolDefinition")?.writable) continue;
           view.tools.set(component, { state, original, wrapped });
           state.toolDefinition = wrapped;
@@ -360,6 +385,9 @@ export function attachToolGroups(
     projection.clear();
     const config = getConfig();
     const historyContent = new Container();
+    for (const child of chat.children) if (isArchivedTranscript(child)) child.render(width);
+    decorateAssistantMarkdown(chat, markdownCodeBlocks, ui);
+    if (!config?.enabled) return originalRender.call(chat, width);
     const compactionSummary = chat.children.find(isPiCompactionSummary);
     let inEarlierHistory = Boolean(config?.collapseTaskProcess && compactionSummary);
     let destination = inEarlierHistory ? historyContent : projection;
@@ -367,7 +395,6 @@ export function attachToolGroups(
     const historyMembers: Member[] = [];
     const historyGroups: FoldGroup[] = [];
     let historyThinkingCount = 0;
-    if (!config?.enabled) return originalRender.call(chat, width);
     const { children, captions } = transcript(width, expansionChanged ? expanded : undefined);
     if (!enabled()) return originalRender.call(chat, width);
     let run: Member[] = [];
@@ -587,7 +614,11 @@ export function attachToolGroups(
       byHistory = new WeakMap();
       if (chat.render === render) chat.render = originalRender;
       if (chat.handleMouse === mouse) chat.handleMouse = originalMouse;
-      for (const [archive, view] of archives) releaseArchive(archive, view);
+      for (const child of chat.children) restoreMarkdown(child);
+      for (const [archive, view] of archives) {
+        restoreMarkdown(archive);
+        releaseArchive(archive, view);
+      }
       projection.clear();
       groups = [];
       processes = [];
@@ -597,7 +628,7 @@ export function attachToolGroups(
   };
 }
 
-export function registerToolGroups(pi: ExtensionAPI, getConfig: () => ToolDisplayConfig | undefined) {
+export function registerToolGroups(pi: ExtensionAPI, getConfig: () => ToolDisplayConfig | undefined, markdownCodeBlocks: () => boolean = () => false) {
   let active: ReturnType<typeof attachToolGroups> | undefined;
   let clearWidget: (() => void) | undefined;
   const stop = () => {
@@ -667,7 +698,7 @@ export function registerToolGroups(pi: ExtensionAPI, getConfig: () => ToolDispla
         // shortcut: Pi 1.5 mounts [header, resources, chat] as its first document container; replace with a public transcript API when available.
         const document = tui.children[0];
         if (document instanceof Container && document.children.length === 3 && document.children.every((child) => child instanceof Container)) {
-          active = attachToolGroups(document.children[2] as Container, ctx.ui, tui, getConfig, expandedById);
+          active = attachToolGroups(document.children[2] as Container, ctx.ui, tui, getConfig, expandedById, markdownCodeBlocks);
         } else if (getConfig()?.enabled && (getConfig()?.collapseConsecutive || getConfig()?.collapseTaskProcess)) {
           ctx.ui.notify("[notice-control] 无法接入当前 Pi 的二/三级折叠，保留单条工具显示。", "warning");
         }

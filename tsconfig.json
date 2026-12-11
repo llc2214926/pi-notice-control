@@ -9,5 +9,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["index.ts", "rules.ts", "tool-display.ts", "tool-groups.ts", "notify.ts"]
+  "include": ["index.ts", "rules.ts", "tool-display.ts", "tool-groups.ts", "code-blocks.ts", "notify.ts"]
 }

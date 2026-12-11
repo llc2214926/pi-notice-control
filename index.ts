@@ -6,6 +6,7 @@ import { findRule, parseConfig, type Config, type NoticeType } from "./rules.ts"
 import { registerToolDisplay } from "./tool-display.ts";
 import { registerToolGroups } from "./tool-groups.ts";
 import { registerNotifications } from "./notify.ts";
+import { copyCodeBlock, fencedCodeBlockContents } from "./code-blocks.ts";
 
 type Notice = { id: number; time: string; message: string; type: NoticeType; action: "hide" | "show"; rule?: string };
 const HISTORY_LIMIT = 100;
@@ -29,8 +30,9 @@ export default function noticeControl(pi: ExtensionAPI): void {
   let restore: (() => void) | undefined;
   let notify: ExtensionUIContext["notify"] | undefined;
 
-  registerToolDisplay(pi, () => config?.toolDisplay);
-  const toolGroups = registerToolGroups(pi, () => config?.toolDisplay);
+  const markdownCodeBlocks = () => config?.markdownCodeBlocks === true;
+  registerToolDisplay(pi, () => config?.toolDisplay, markdownCodeBlocks, () => notify);
+  const toolGroups = registerToolGroups(pi, () => config?.toolDisplay, markdownCodeBlocks);
 
   function reloadConfig(): Config | undefined {
     try {
@@ -112,6 +114,27 @@ export default function noticeControl(pi: ExtensionAPI): void {
   });
 
   registerNotifications(pi, () => config?.notify, () => notify);
+
+  pi.registerCommand("copy-code", {
+    description: "选择并复制当前会话模型回复中的代码块",
+    handler: async (_args, ctx) => {
+      if (ctx.mode !== "tui" || !notify) return;
+      if (!markdownCodeBlocks()) {
+        notify("[notice-control] 代码块增强未启用，请设置 markdownCodeBlocks: true。", "info");
+        return;
+      }
+      const blocks = [...ctx.sessionManager.getBranch()].reverse().flatMap((entry) => entry.type === "message" && entry.message.role === "assistant"
+        ? entry.message.content.flatMap((content) => content.type === "text" ? fencedCodeBlockContents(content.text) : [])
+        : []);
+      if (!blocks.length) { notify("[notice-control] 暂无完整代码块。", "info"); return; }
+      const choices = blocks.map((code, index) => `#${index + 1} ${displayText(code).replace(/\s+/g, " ").slice(0, 100) || "（空代码块）"}`);
+      const send = notify;
+      const selected = await ctx.ui.select("复制代码块（最新回复在前）", choices);
+      if (!selected || notify !== send) return;
+      const index = choices.indexOf(selected);
+      if (index !== -1) await copyCodeBlock(blocks[index], () => notify);
+    },
+  });
 
   pi.registerCommand("notifications", {
     description: "临时开启或关闭桌面通知",

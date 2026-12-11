@@ -1,5 +1,6 @@
 {
   "enabled": true,
+  "markdownCodeBlocks": true,
   "toolDisplay": {
     "enabled": true,
     "maxLines": 0,

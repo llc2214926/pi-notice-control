@@ -18,7 +18,7 @@ export type NotifyConfig = {
   onCompleted: boolean;
   onInterrupted: boolean;
 };
-export type Config = { enabled: boolean; rules: Rule[]; toolDisplay?: ToolDisplayConfig; notify: NotifyConfig };
+export type Config = { enabled: boolean; markdownCodeBlocks: boolean; rules: Rule[]; toolDisplay?: ToolDisplayConfig; notify: NotifyConfig };
 
 function object(value: unknown, keys: string[], label: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -30,9 +30,13 @@ function object(value: unknown, keys: string[], label: string): Record<string, u
   return value as Record<string, unknown>;
 }
 
-function enabled(value: unknown): boolean {
-  if (value !== undefined && typeof value !== "boolean") throw new Error("enabled 必须是布尔值");
+function booleanSetting(value: unknown, key: string): boolean {
+  if (value !== undefined && typeof value !== "boolean") throw new Error(`${key} 必须是布尔值`);
   return value ?? true;
+}
+
+function enabled(value: unknown): boolean {
+  return booleanSetting(value, "enabled");
 }
 
 function lineLimit(value: unknown, fallback: number, minimum: number, key: string): number {
@@ -72,7 +76,7 @@ function parseNotify(value: unknown): NotifyConfig {
 }
 
 export function parseConfig(value: unknown): Config {
-  const config = object(value, ["enabled", "rules", "toolDisplay", "notify"], "配置");
+  const config = object(value, ["enabled", "markdownCodeBlocks", "rules", "toolDisplay", "notify"], "配置");
   if (!Array.isArray(config.rules)) throw new Error("rules 必须是数组");
   const ids = new Set<string>();
   const rules = config.rules.map((value, index): Rule => {
@@ -99,7 +103,7 @@ export function parseConfig(value: unknown): Config {
       match: { type: match.type, ...(match.exact !== undefined ? { exact: text } : { contains: text }) },
     };
   });
-  return { enabled: enabled(config.enabled), rules, toolDisplay: parseToolDisplay(config.toolDisplay), notify: parseNotify(config.notify) };
+  return { enabled: enabled(config.enabled), markdownCodeBlocks: booleanSetting(config.markdownCodeBlocks, "markdownCodeBlocks"), rules, toolDisplay: parseToolDisplay(config.toolDisplay), notify: parseNotify(config.notify) };
 }
 
 export function findRule(rules: Rule[], message: string, type: NoticeType): Rule | undefined {

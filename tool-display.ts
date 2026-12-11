@@ -1,10 +1,11 @@
 import { stripVTControlCharacters } from "node:util";
-import type { AgentToolResult, ExtensionAPI, Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionAPI, ExtensionUIContext, Theme, ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Container, Text, TruncatedText, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { markdownWithCodeBlockCopy } from "./code-blocks.ts";
 import type { ToolDisplayConfig } from "./rules.ts";
 
 type RenderContext = Parameters<NonNullable<ToolRenderers["renderCall"]>>[2];
-type BaseComponents = { call?: Component; result?: Component };
+type BaseComponents = { call?: Component; result?: Component; markdown?: { text: string; theme: Theme; component?: Component } };
 
 function plainText(text: string): string {
   return stripVTControlCharacters(text).replace(/\p{Cc}/gu, (char) => char === "\t" || char === "\n" ? char : "");
@@ -48,38 +49,70 @@ function compactCall(toolName: string, value: unknown, theme: Theme): Component 
   return new TruncatedText(`${theme.fg("toolTitle", theme.bold(toolName))} ${theme.fg("accent", plainText(path + symbol).replace(/\s+/g, " "))}`, 0, 0);
 }
 
+function limitedRows(rendered: readonly string[], width: number, maxLines: number, keepEnd: boolean, theme: Theme, context: RenderContext, status?: string, warning?: string): { lines: string[]; sourceRows: (number | undefined)[] } {
+  let start = 0;
+  let end = rendered.length;
+  while (start < end && !stripVTControlCharacters(rendered[start]).trim()) start++;
+  while (end > start && !stripVTControlCharacters(rendered[end - 1]).trim()) end--;
+  const lines = rendered.slice(start, end);
+  let statusText = status ?? "";
+  if (statusText.length > width) statusText = statusText.replace("Command exited with code ", "exit ");
+  if (statusText.length > width) statusText = statusText.replace(/^exit /, "");
+  const footer = [
+    ...(warning ? [truncateToWidth(theme.fg("warning", warning), width)] : []),
+    ...(status ? [truncateToWidth(theme.fg("error", statusText), width)] : []),
+  ];
+  const footerRows = footer.map(() => undefined);
+  const available = maxLines - footer.length;
+  if (lines.length <= available) return { lines: [...lines, ...footer], sourceRows: [...lines.map((_, i) => start + i), ...footerRows] };
+  if (available <= 0) return { lines: footer, sourceRows: footerRows };
+  if (available === 1) {
+    const sourceRow = keepEnd ? end - 1 : start;
+    return { lines: [rendered[sourceRow], ...footer], sourceRows: [sourceRow, ...footerRows] };
+  }
+  const count = available - 1;
+  const hint = truncateToWidth(theme.fg("muted", `… (${lines.length - count} lines hidden; ${context.keyText("app.tools.expand")} to expand)`), width);
+  const first = keepEnd ? end - count : start;
+  const kept = rendered.slice(first, first + count);
+  return keepEnd
+    ? { lines: [hint, ...kept, ...footer], sourceRows: [undefined, ...kept.map((_, i) => first + i), ...footerRows] }
+    : { lines: [...kept, hint, ...footer], sourceRows: [...kept.map((_, i) => first + i), undefined, ...footerRows] };
+}
+
 // Count wrapped terminal rows; save warnings and exit status stay visible even with a smaller budget.
 function limitLines(component: Component, maxLines: number, keepEnd: boolean, theme: Theme, context: RenderContext, status?: string, warning?: string): Component {
+  const renderSelection = (width: number) => {
+    const rendered = component.render(width);
+    return limitedRows(rendered, width, maxLines, keepEnd, theme, context, status, warning);
+  };
   return {
-    render(width) {
-      const rendered = component.render(width);
-      let start = 0;
-      let end = rendered.length;
-      while (start < end && !stripVTControlCharacters(rendered[start]).trim()) start++;
-      while (end > start && !stripVTControlCharacters(rendered[end - 1]).trim()) end--;
-      const lines = rendered.slice(start, end);
-      let statusText = status ?? "";
-      if (statusText.length > width) statusText = statusText.replace("Command exited with code ", "exit ");
-      if (statusText.length > width) statusText = statusText.replace(/^exit /, "");
-      const footer = [
-        ...(warning ? [truncateToWidth(theme.fg("warning", warning), width)] : []),
-        ...(status ? [truncateToWidth(theme.fg("error", statusText), width)] : []),
-      ];
-      const available = maxLines - footer.length;
-      if (lines.length <= available) return [...lines, ...footer];
-      if (available <= 0) return footer;
-      if (available === 1) return [keepEnd ? lines[lines.length - 1] : lines[0], ...footer];
-      const count = available - 1;
-      const hint = truncateToWidth(theme.fg("muted", `… (${lines.length - count} lines hidden; ${context.keyText("app.tools.expand")} to expand)`), width);
-      const kept = count === 0 ? [] : keepEnd ? lines.slice(-count) : lines.slice(0, count);
-      return keepEnd ? [hint, ...kept, ...footer] : [...kept, hint, ...footer];
+    render(width) { return renderSelection(width).lines; },
+    handleMouse(event) {
+      const selection = renderSelection(event.width);
+      const sourceRow = selection.sourceRows[event.y];
+      return sourceRow === undefined ? undefined : component.handleMouse?.({ ...event, y: sourceRow, height: component.render(event.width).length });
     },
     invalidate() { component.invalidate(); },
   };
 }
 
-export function toolDisplayRenderer(toolName: string, base: ToolRenderers | undefined, getConfig: () => ToolDisplayConfig | undefined): ToolRenderers | undefined {
-  if (!base || toolName === "todo") return base;
+function markdownOutput(text: string, theme: Theme, previous: BaseComponents, enabled: () => boolean, notify: () => ExtensionUIContext["notify"] | undefined): Component | undefined {
+  if (!enabled()) return undefined;
+  if (previous.markdown?.text !== text || previous.markdown.theme !== theme) {
+    previous.markdown = { text, theme, component: markdownWithCodeBlockCopy(text, theme, { enabled, notify }) };
+  }
+  return previous.markdown.component;
+}
+
+export function toolDisplayRenderer(
+  toolName: string,
+  base: ToolRenderers | undefined,
+  getConfig: () => ToolDisplayConfig | undefined,
+  markdownCodeBlocks: () => boolean = () => false,
+  getNotify: () => ExtensionUIContext["notify"] | undefined = () => undefined,
+): ToolRenderers | undefined {
+  if (toolName === "todo" || (!base && !markdownCodeBlocks())) return base;
+  const renderers = base ?? {};
   const search = isSearchTool(toolName);
   const compact = toolName === "write" || toolName === "edit" || toolName === "bash" || search;
   const shell = toolName === "bash" || toolName === "powershell";
@@ -93,18 +126,18 @@ export function toolDisplayRenderer(toolName: string, base: ToolRenderers | unde
   }
 
   return {
-    ...base,
+    ...renderers,
     get renderCall(): ToolRenderers["renderCall"] {
-      if (!base.renderCall && !getConfig()?.enabled) return undefined;
+      if (!renderers.renderCall && !getConfig()?.enabled) return undefined;
       return (args, theme, context) => {
         const previous = state(context);
         // Even hidden renderers must receive updates: shell renderers maintain execution timers.
-        previous.call = base.renderCall
-          ? base.renderCall(args, theme, { ...context, lastComponent: previous.call })
+        previous.call = renderers.renderCall
+          ? renderers.renderCall(args, theme, { ...context, lastComponent: previous.call })
           : new Text(`${theme.fg("toolTitle", theme.bold(toolName))}\n${theme.fg("muted", JSON.stringify(args ?? {}, null, 2))}`, 0, 0);
         if (getConfig()?.enabled && !context.expanded && !(search && context.isError)) {
           const fallback = compactCall(toolName, args ?? {}, theme) ?? previous.call;
-          if (compact || !base.renderCall) return fallback;
+          if (compact || !renderers.renderCall) return fallback;
           const call = limitLines(previous.call, 1, false, theme, context);
           return {
             render(width) {
@@ -118,7 +151,7 @@ export function toolDisplayRenderer(toolName: string, base: ToolRenderers | unde
       };
     },
     get renderResult(): ToolRenderers["renderResult"] {
-      if (!getConfig()?.enabled && !base.renderResult) return undefined;
+      if (!getConfig()?.enabled && !markdownCodeBlocks() && !renderers.renderResult) return undefined;
       return (result, options, theme, context) => {
         const config = getConfig();
         const folded = config?.enabled && !options.expanded;
@@ -126,10 +159,12 @@ export function toolDisplayRenderer(toolName: string, base: ToolRenderers | unde
         const limitedError = folded && context.isError && foldErrors && config.collapseCommandErrors;
         const previous = state(context);
         const fullOptions = limitedSuccess || (limitedError && !shell) ? { ...options, expanded: true } : options;
-        previous.result = base.renderResult?.(result, fullOptions, theme, {
+        previous.result = renderers.renderResult?.(result, fullOptions, theme, {
           ...context, expanded: fullOptions.expanded, lastComponent: previous.result,
         });
-        const component = previous.result ?? new Text(theme.fg("toolOutput", resultText(result)), 0, 0);
+        const rawText = resultText(result);
+        const native = previous.result ?? new Text(theme.fg("toolOutput", rawText), 0, 0);
+        const component = markdownOutput(rawText, theme, previous, markdownCodeBlocks, getNotify) ?? native;
         if (!folded) return component;
         const warning = shell ? fullOutputWarning(result) : undefined;
         if (context.isError) {
@@ -138,9 +173,17 @@ export function toolDisplayRenderer(toolName: string, base: ToolRenderers | unde
           const lines = resultText(result, warning).trim().split("\n");
           const lastLine = lines[lines.length - 1].trim();
           const status = /^Command exited with code -?\d+$/.test(lastLine) ? lines.pop()!.trim() : undefined;
-          return limitLines(new Text(theme.fg("toolOutput", lines.join("\n")), 0, 0), config.errorMaxLines, true, theme, context, status, warning);
+          const text = lines.join("\n");
+          const fallback = new Text(theme.fg("toolOutput", text), 0, 0);
+          const output = markdownOutput(text, theme, previous, markdownCodeBlocks, getNotify) ?? fallback;
+          return limitLines(output, config.errorMaxLines, true, theme, context, status, warning);
         }
-        if (warning) return limitLines(new Text(theme.fg("toolOutput", resultText(result, warning)), 0, 0), config.maxLines, true, theme, context, undefined, warning);
+        if (warning) {
+          const text = resultText(result, warning);
+          const fallback = new Text(theme.fg("toolOutput", text), 0, 0);
+          const output = markdownOutput(text, theme, previous, markdownCodeBlocks, getNotify) ?? fallback;
+          return limitLines(output, config.maxLines, true, theme, context, undefined, warning);
+        }
         if (config.maxLines === 0) return new Container();
         return limitLines(component, config.maxLines, shell, theme, context);
       };
@@ -148,6 +191,11 @@ export function toolDisplayRenderer(toolName: string, base: ToolRenderers | unde
   };
 }
 
-export function registerToolDisplay(pi: ExtensionAPI, getConfig: () => ToolDisplayConfig | undefined): void {
-  pi.registerToolRenderer((toolName, next) => toolDisplayRenderer(toolName, next(), getConfig));
+export function registerToolDisplay(
+  pi: ExtensionAPI,
+  getConfig: () => ToolDisplayConfig | undefined,
+  markdownCodeBlocks: () => boolean = () => false,
+  getNotify: () => ExtensionUIContext["notify"] | undefined = () => undefined,
+): void {
+  pi.registerToolRenderer((toolName, next) => toolDisplayRenderer(toolName, next(), getConfig, markdownCodeBlocks, getNotify));
 }

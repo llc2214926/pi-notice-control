@@ -18,6 +18,7 @@
 - 用户输入、模型正文和 Pi 原生状态提示保持可见；过程内容按段折为 `task process`。压缩后的会话同样逐段折叠，不改写 Pi 原生摘要或消息。thinking 和 `todo` 沿用原生渲染器。
 - 连续 `read`、连续 `edit/write`、其他连续工具调用分别自动折为二级摘要；展开组后仍可单独展开工具。
 - 成功结果默认隐藏，也可配置最大显示行数；shell、`agent_browser`、`fetch`、`search` 系列的错误默认最多 5 行，shell 错误保留 `Command exited with code N`。
+- 工具结果中的 fenced code block 默认使用 Pi 的 Markdown 样式；模型正文沿用原生 Markdown。两者的代码块右上角均显示 `Copy`，在支持鼠标的 TUI 中点击即可复制块内文本，也可用 `/copy-code` 选择模型回复中的代码块。顶层 `markdownCodeBlocks: false` 可关闭扩展增强。
 - 展开工具后恢复原渲染器的完整显示；配置无效时停止过滤和精简，避免沿用旧的隐藏策略。
 - 任务完成、最终失败或扩展后台任务自动停止时发送 macOS 桌面通知；加载默认开启，使用 `notify` 配置关闭或控制完成/中断通知。用户手动中断不通知。
 
@@ -55,7 +56,7 @@ Pi 会将包登记到个人 `settings.json` 的 `packages` 列表，默认对所
 2. 如果之前加载了 `~/.pi/agent/extensions/pi-minimal-write-edit.ts`，请停用它，避免两个渲染器叠加。自动发现目录里的文件可移出该目录保存；手动注册的文件则移除对应配置条目。
 3. 在 Pi 中运行 `/reload` 或重启。
 
-`PI_CODING_AGENT_DIR` 或 Pi 1.7.0 的 `--agent-dir` 会同时改变个人 `settings.json` 和 `notice-control.json` 所在的 agent 目录。扩展不自动创建配置文件；文件缺失时保留原始显示，并默认开启 macOS 桌面通知。
+`PI_CODING_AGENT_DIR` 或 Pi 1.7.0 的 `--agent-dir` 会同时改变个人 `settings.json` 和 `notice-control.json` 所在的 agent 目录。扩展不自动创建配置文件；文件缺失时工具精简保持关闭，Markdown 代码块增强和 macOS 桌面通知默认开启。
 
 #### 启动顺序
 
@@ -78,6 +79,7 @@ pi -e /absolute/path/to/pi-notice-control/index.ts
 ```json
 {
   "enabled": true,
+  "markdownCodeBlocks": true,
   "toolDisplay": {
     "enabled": true,
     "maxLines": 0,
@@ -105,7 +107,11 @@ pi -e /absolute/path/to/pi-notice-control/index.ts
 }
 ```
 
-只需要工具折叠时，可将 `rules` 设为 `[]`。**旧配置省略 `toolDisplay` 时保持原有行为，不自动启用工具精简。**
+只需要工具折叠时，可将 `rules` 设为 `[]`。**旧配置省略 `toolDisplay` 时保持原有工具折叠行为。** Markdown 代码块增强由独立的 `markdownCodeBlocks` 控制，默认开启，不需要提供 `toolDisplay`。
+
+| 顶层字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `markdownCodeBlocks` | `true` | 工具输出中的 fenced block 使用 Markdown 渲染；工具结果和模型正文的代码块显示右上角 `Copy`。设为 `false` 后恢复工具原始渲染并隐藏复制按钮。模型正文仍使用 Pi 自带的 Markdown 渲染。 |
 
 **桌面通知**：仅在 macOS 的交互式 TUI 会话中默认开启，RPC、print/JSON 和后台子代理不弹出。设 `notify.enabled: false` 关闭；`notify.onCompleted` 控制完成通知，`notify.onInterrupted` 控制最终错误和扩展主动停止通知，用户手动中断不通知。重试、工具错误和排队工作仍在继续时不会提前提示完成。
 
@@ -245,6 +251,7 @@ Reloaded keybindings, extensions, skills, prompts, themes, and context files
 | `/earlier-history` | 选择 compact 摘要前的旧历史并切换折叠 |
 | `/earlier-history expand` / `collapse` | 展开/折叠 compact 前的 earlier history |
 | `/fold-all` | 重新扫描聊天并折叠所有过程组、工具组和工具输出 |
+| `/copy-code` | 选择并复制当前会话模型回复中的完整代码块 |
 
 命令不修改 JSON。修改配置用 `/notices reload`，工具显示同步刷新；修改扩展代码或安装路径请用 Pi 的 `/reload`。
 
@@ -256,6 +263,7 @@ Reloaded keybindings, extensions, skills, prompts, themes, and context files
 - 不过滤 Pi 内部提示、聊天消息、权限确认框、状态栏或桌面通知，不移除已显示的通知。`notify()` 没有来源信息，不能按来源扩展匹配。
 - macOS 桌面通知默认开启；仅在交互式 TUI 会话中生效，`notify.onInterrupted` 控制最终错误和扩展主动停止通知；用户手动中断不通知。
 - 原生 `!` / `!!` 用户 shell 输出不受单条工具折叠或工具分组配置影响，但位于过程内时会随 `task process` 收起。图片不受单条文本行数限制，但会随整组收起；展开组恢复显示。没有可用工具渲染器的历史条目保留单条宿主显示。
+- 代码块增强支持顶层和引用中的完整围栏代码块（反引号或波浪线）；列表内嵌代码块尚未增加复制按钮。流式输出的结束围栏出现后才显示 `Copy`，过窄的终端不显示按钮。点击复制需要 TUI 已启用鼠标；也可使用 `/copy-code`。
 - 二/三级折叠依赖 Pi 的 TUI 布局；无法接入时保留单条折叠，不影响执行。
 - 其他扩展若提前保存或替换通知入口，可能绕过过滤；其他工具渲染器也可能影响最终显示。宿主接口变化时可能需要适配。
 - 扩展自身的界面文案目前是中文；双语仅指本文档。
@@ -272,6 +280,8 @@ Reloaded keybindings, extensions, skills, prompts, themes, and context files
 
 Notification filtering and three-level folding for [Pi](https://pi.dev/). Simplify individual tools, group consecutive calls, and collapse everything between user input, assistant text, and `todo` into `task process`, without changing execution, model results, sandbox permissions, or system proxies.
 
+Fenced blocks in tool output use Pi's Markdown code rendering by default. Assistant replies keep native Markdown. Code blocks in both show a top-right `Copy` action; click it in a mouse-enabled TUI, or use `/copy-code` to choose a block from assistant history. Set top-level `markdownCodeBlocks: false` to disable the extension enhancement.
+
 ### Installation
 
 Requires **stable Pi >=1.8.0**; earlier releases are unsupported. Group folding was verified on the Pi 1.7.0 TUI before the baseline changed; real-TUI acceptance on Pi 1.8.0 is pending. Other layouts retain per-tool display if attachment is unavailable. Pi loads TypeScript directly. macOS desktop notifications call the built-in `osascript`; no Xcode Command Line Tools or runtime compilation is required.
@@ -286,7 +296,7 @@ For a local installation, add the absolute path to `index.ts` first in your pers
 
 Save [notice-control.example.json](notice-control.example.json) as `~/.pi/agent/notice-control.json`, merging rather than overwriting existing rules. Disable the standalone `pi-minimal-write-edit.ts` if installed, then run `/reload` or restart Pi. Auto-discovered copies can be moved outside the extensions directory; remove explicit registrations if applicable.
 
-`PI_CODING_AGENT_DIR` or Pi 1.7.0’s `--agent-dir` changes the directory containing both personal settings and this configuration. Without a configuration file, display stays unchanged and macOS desktop notifications default to enabled.
+`PI_CODING_AGENT_DIR` or Pi 1.7.0's `--agent-dir` changes the directory containing both personal settings and this configuration. Without a configuration file, tool folding stays off; Markdown code-block enhancement and macOS desktop notifications default to enabled.
 
 Filtering must load before notice producers. Pi 1.7.0 loads command-line extensions, project extensions, user extensions, package extensions, then built-ins. Project/user scopes load explicit entries before auto-discovered ones; project packages precede user packages, and each package list retains its order. For earlier interception, pass the local entry as the first `-e` argument:
 
@@ -301,6 +311,7 @@ Only the personal `notice-control.json` is read, never project rules. Use strict
 ```json
 {
   "enabled": true,
+  "markdownCodeBlocks": true,
   "rules": [],
   "toolDisplay": {
     "enabled": true,
@@ -313,7 +324,11 @@ Only the personal `notice-control.json` is read, never project rules. Use strict
 }
 ```
 
-**Omitting `toolDisplay` preserves the old notification-only behavior.** An empty `toolDisplay` object enables the defaults above.
+**Omitting `toolDisplay` preserves the old tool-folding behavior.** An empty `toolDisplay` object enables the defaults above. `markdownCodeBlocks` is independent of tool folding and defaults to `true`.
+
+| Top-level field | Default | Behavior |
+| --- | --- | --- |
+| `markdownCodeBlocks` | `true` | Render fenced blocks in tool output with Markdown and add a top-right `Copy` action to code blocks in tool results and assistant replies. `false` restores original tool rendering and hides the copy action; assistant replies retain Pi's native Markdown rendering. |
 
 | Tool display field | Default | Behavior |
 | --- | --- | --- |
@@ -414,6 +429,7 @@ Unknown fields, invalid values, duplicate IDs, or empty matches invalidate the e
 | `/earlier-history` | Select and toggle the retained transcript before the compaction summary |
 | `/earlier-history expand` / `collapse` | Expand/collapse all earlier-history groups |
 | `/fold-all` | Re-scan the transcript and collapse all process groups, tool groups, and tool outputs |
+| `/copy-code` | Choose and copy a complete code block from the current assistant history |
 
 Commands do not modify JSON. Configuration reload refreshes tool display immediately. Use Pi's `/reload` after changing extension code or installation paths.
 
@@ -425,6 +441,7 @@ Commands do not modify JSON. Configuration reload refreshes tool display immedia
 - Internal Pi notices, chat messages, permission dialogs, status bars, and desktop notifications are not filtered. Already displayed notices cannot be removed. Source-extension matching is unavailable.
 - Task completion, final errors, and explicit extension requests for background-task notifications raise a native macOS notification. Notifications are enabled by default and configurable via `notify`; manual agent cancellation is silent.
 - Native `!` / `!!` shell output is unaffected by per-tool limits and tool grouping, but collapses with `task process` when inside a process. Images are outside per-tool text limits but are hidden with a collapsed group and restored on expansion. Historical tools without an available renderer keep host per-tool rendering.
+- Code-block enhancement supports complete top-level and blockquoted fences (backticks or tildes); fences inside lists do not yet gain a copy action. Streaming blocks gain `Copy` after the closing fence arrives; very narrow terminals omit it. Clicking requires mouse support to be enabled in the TUI; `/copy-code` is also available.
 - Group folding depends on Pi's TUI layout; if attachment is unavailable, per-tool display and execution remain intact.
 - Other extensions that replace or retain notification hooks may bypass filtering; other tool renderers may affect the final display. Future host API changes may require adaptation.
 - Hiding a sandbox warning does not change its security policy. The extension's own UI text is currently Chinese; only this README is bilingual.
