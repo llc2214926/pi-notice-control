@@ -8,6 +8,11 @@
     "collapseCommandErrors": true,
     "errorMaxLines": 5
   },
+  "notify": {
+    "enabled": true,
+    "onCompleted": true,
+    "onInterrupted": true
+  },
   "rules": [
     {
       "id": "sandbox-all-domains",

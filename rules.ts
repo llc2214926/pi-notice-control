@@ -13,7 +13,12 @@ export type ToolDisplayConfig = {
   collapseCommandErrors: boolean;
   errorMaxLines: number;
 };
-export type Config = { enabled: boolean; rules: Rule[]; toolDisplay?: ToolDisplayConfig };
+export type NotifyConfig = {
+  enabled: boolean;
+  onCompleted: boolean;
+  onInterrupted: boolean;
+};
+export type Config = { enabled: boolean; rules: Rule[]; toolDisplay?: ToolDisplayConfig; notify: NotifyConfig };
 
 function object(value: unknown, keys: string[], label: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -56,8 +61,18 @@ function parseToolDisplay(value: unknown): ToolDisplayConfig | undefined {
   };
 }
 
+function parseNotify(value: unknown): NotifyConfig {
+  if (value === undefined) return { enabled: true, onCompleted: true, onInterrupted: true };
+  const config = object(value, ["enabled", "onCompleted", "onInterrupted"], "notify");
+  for (const key of ["enabled", "onCompleted", "onInterrupted"]) {
+    if (config[key] !== undefined && typeof config[key] !== "boolean") throw new Error(`notify.${key} 必须是布尔值`);
+  }
+  const bool = (key: string): boolean => typeof config[key] === "boolean" ? config[key] as boolean : true;
+  return { enabled: bool("enabled"), onCompleted: bool("onCompleted"), onInterrupted: bool("onInterrupted") };
+}
+
 export function parseConfig(value: unknown): Config {
-  const config = object(value, ["enabled", "rules", "toolDisplay"], "配置");
+  const config = object(value, ["enabled", "rules", "toolDisplay", "notify"], "配置");
   if (!Array.isArray(config.rules)) throw new Error("rules 必须是数组");
   const ids = new Set<string>();
   const rules = config.rules.map((value, index): Rule => {
@@ -84,7 +99,7 @@ export function parseConfig(value: unknown): Config {
       match: { type: match.type, ...(match.exact !== undefined ? { exact: text } : { contains: text }) },
     };
   });
-  return { enabled: enabled(config.enabled), rules, toolDisplay: parseToolDisplay(config.toolDisplay) };
+  return { enabled: enabled(config.enabled), rules, toolDisplay: parseToolDisplay(config.toolDisplay), notify: parseNotify(config.notify) };
 }
 
 export function findRule(rules: Rule[], message: string, type: NoticeType): Rule | undefined {

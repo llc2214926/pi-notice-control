@@ -19,6 +19,7 @@
 - 连续 `read`、连续 `edit/write`、其他连续工具调用分别自动折为二级摘要；展开组后仍可单独展开工具。
 - 成功结果默认隐藏，也可配置最大显示行数；shell、`agent_browser`、`fetch`、`search` 系列的错误默认最多 5 行，shell 错误保留 `Command exited with code N`。
 - 展开工具后恢复原渲染器的完整显示；配置无效时停止过滤和精简，避免沿用旧的隐藏策略。
+- 任务完成、取消或失败时发送 macOS 桌面通知，加载默认开启；使用 `notify` 配置关闭或分别控制完成/中断通知。
 
 > 隐藏安全提醒不等于改变安全策略。示例只隐藏“允许所有域名”的通知，`allowedDomains: ["*"]` 仍然允许所有域名。
 
@@ -46,7 +47,7 @@ Pi 会将包登记到个人 `settings.json` 的 `packages` 列表，默认对所
 }
 ```
 
-合并到已有配置，不要覆盖其他扩展或设置。保留同目录的 `index.ts`、`rules.ts`、`tool-display.ts` 和 `tool-groups.ts`；日常使用无需安装开发依赖。两种安装方式选一种，避免加载多个副本。
+合并到已有配置，不要覆盖其他扩展或设置。保留完整仓库目录，包含 `notify.ts` 和 `macos-notify.swift`；日常使用无需安装开发依赖。两种安装方式选一种，避免加载多个副本。
 
 #### 初始化与迁移
 
@@ -54,7 +55,7 @@ Pi 会将包登记到个人 `settings.json` 的 `packages` 列表，默认对所
 2. 如果之前加载了 `~/.pi/agent/extensions/pi-minimal-write-edit.ts`，请停用它，避免两个渲染器叠加。自动发现目录里的文件可移出该目录保存；手动注册的文件则移除对应配置条目。
 3. 在 Pi 中运行 `/reload` 或重启。
 
-`PI_CODING_AGENT_DIR` 或 Pi 1.7.0 的 `--agent-dir` 会同时改变个人 `settings.json` 和 `notice-control.json` 所在的 agent 目录。扩展不自动创建配置文件；文件缺失时显示诊断并保持原始显示。
+`PI_CODING_AGENT_DIR` 或 Pi 1.7.0 的 `--agent-dir` 会同时改变个人 `settings.json` 和 `notice-control.json` 所在的 agent 目录。扩展不自动创建配置文件；文件缺失时保留原始显示，并默认开启 macOS 桌面通知。
 
 #### 启动顺序
 
@@ -85,6 +86,11 @@ pi -e /absolute/path/to/pi-notice-control/index.ts
     "collapseCommandErrors": true,
     "errorMaxLines": 5
   },
+  "notify": {
+    "enabled": true,
+    "onCompleted": true,
+    "onInterrupted": true
+  },
   "rules": [
     {
       "id": "sandbox-all-domains",
@@ -101,6 +107,12 @@ pi -e /absolute/path/to/pi-notice-control/index.ts
 
 只需要工具折叠时，可将 `rules` 设为 `[]`。**旧配置省略 `toolDisplay` 时保持原有行为，不自动启用工具精简。**
 
+**桌面通知**：仅在 macOS 的交互式 TUI 会话中默认开启，RPC、print/JSON 和后台子代理不弹出。设 `notify.enabled: false` 关闭；`notify.onCompleted` 控制完成通知，`notify.onInterrupted` 控制取消及失败通知。重试、工具错误和排队工作仍在继续时不会提前提示完成。
+
+首次使用需要 **Xcode Command Line Tools**；未安装时先运行 `xcode-select --install`。扩展会在后台自动编译并缓存通知助手，加载时请求系统授权。macOS 弹出请求时请点击“允许”；拒绝后可在“系统设置 → 通知 → Pi Notice Control”中重新开启，并选择横幅或提醒。已授权后直接复用，升级助手保留同一应用身份。专注模式或系统通知策略仍可能延迟横幅。
+
+通知只包含任务状态和会话名称（无名称时使用会话 ID），不包含模型回复或工具输出。
+
 #### 工具显示
 
 | 字段 | 默认值 | 说明 |
@@ -112,6 +124,14 @@ pi -e /absolute/path/to/pi-notice-control/index.ts
 | `toolDisplay.collapseCommandErrors` | `true` | 折叠 shell、`agent_browser`、`fetch`、`search` 系列的失败输出；`false` 使用原渲染器显示错误 |
 | `toolDisplay.errorMaxLines` | `5` | 折叠错误的最大行数；至少 `1`，shell 有退出码时优先显示退出码，保存失败警告仍保留 |
 
+#### 桌面通知
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `notify.enabled` | `true` | 桌面通知总开关；`false` 不弹出任何系统通知 |
+| `notify.onCompleted` | `true` | 任务完成时（非中断）弹出系统通知 |
+| `notify.onInterrupted` | `true` | 任务中断时（用户取消、错误等）弹出系统通知 |
+
 - 行数必须是安全整数，按终端自动换行后的**实际显示行**计算。上限包含省略提示和退出码，不包含调用行及 Pi 外框留白。行数太少时优先显示正文或退出码，不额外显示省略提示；窄终端中退出码缩写为 `exit N`，其他单行可能被截短。
 - Bash / PowerShell 的完整输出保存失败时，折叠结果保留一行 `Could not save the full output: ...` 警告，即使 `maxLines: 0` 也可见。警告和退出码同时存在时至少显示两行；工具组及过程摘要显示 `output save failed N`，以警告色提示。
 - 成功结果保留开头，shell 结果保留末尾；shell 错误保留末尾和已有的 `Command exited with code N`。超时、终止等没有退出码的失败不伪造退出码。浏览器、抓取、搜索错误保留原渲染器输出的开头。
@@ -120,7 +140,7 @@ pi -e /absolute/path/to/pi-notice-control/index.ts
 - 错误折叠还覆盖 `agent_browser` 及 `agent_browser_*`、`fetch`、`fetch_*`、以 `_fetch` 结尾的工具和 `get_search_content`。其他工具的单条错误不主动隐藏或限行。
 - Ctrl+O（默认工具展开快捷键）或在支持鼠标的模式中点击单条工具可展开；展开后不受本扩展的行数限制。修改过快捷键时以 Pi 当前绑定为准。
 - 此功能只改变工具渲染，不截断模型结果或会话记录；宿主自身的结果截断仍然存在，超长输出按原提示读取完整文件。
-- 顶层 `enabled` 和 `/notices on|off` 只控制通知过滤，**不控制工具显示**。
+- 顶层 `enabled` 和 `/notices on|off` 只控制通知过滤，**不控制工具显示和桌面通知**。
 
 折叠效果示例（`errorMaxLines: 5`，终端宽度足够时）：
 
@@ -205,6 +225,8 @@ Reloaded keybindings, extensions, skills, prompts, themes, and context files
 | `/notices off` | 本次会话暂停通知过滤，仍然记录通知 |
 | `/notices on` | 本次会话开启通知过滤，需要有效配置和可用的通知入口 |
 | `/notices reload` | 重读全部配置，并用顶层 `enabled` 重置通知过滤的临时开关 |
+| `/notifications off` | 本次会话关闭 macOS 桌面通知，不修改 JSON |
+| `/notifications on` | 本次会话重新开启 macOS 桌面通知，不修改 JSON |
 | `/tool-groups` | 选择连续工具组并切换展开/折叠 |
 | `/tool-groups expand` / `collapse` | 展开/折叠全部连续工具组 |
 | `/task-process` | 选择一个三级过程组并切换展开/折叠 |
@@ -221,6 +243,7 @@ Reloaded keybindings, extensions, skills, prompts, themes, and context files
 - 查看通知详情时移除 ANSI 样式及部分控制字符；管理提示不进入历史。`/notices reload` 保留记录，Pi `/reload`、会话替换或退出清空记录。
 - 通知过滤支持 TUI / RPC 的 `ctx.ui.notify()`；工具折叠面向 TUI。无 UI 的 print/JSON 模式不接管。
 - 不过滤 Pi 内部提示、聊天消息、权限确认框、状态栏或桌面通知，不移除已显示的通知。`notify()` 没有来源信息，不能按来源扩展匹配。
+- macOS 桌面通知默认开启；仅在交互式 TUI 会话中生效，取消与失败均由 `notify.onInterrupted` 控制。
 - 原生 `!` / `!!` 用户 shell 输出不受单条工具折叠或工具分组配置影响，但位于过程内时会随 `task process` 收起。图片不受单条文本行数限制，但会随整组收起；展开组恢复显示。没有可用工具渲染器的历史条目保留单条宿主显示。
 - 二/三级折叠依赖 Pi 的 TUI 布局；无法接入时保留单条折叠，不影响执行。
 - 其他扩展若提前保存或替换通知入口，可能绕过过滤；其他工具渲染器也可能影响最终显示。宿主接口变化时可能需要适配。
@@ -240,7 +263,7 @@ Notification filtering and three-level folding for [Pi](https://pi.dev/). Simpli
 
 ### Installation
 
-Requires **stable Pi >=1.8.0**; earlier releases are unsupported. Group folding was verified on the Pi 1.7.0 TUI before the baseline changed; real-TUI acceptance on Pi 1.8.0 is pending. Other layouts retain per-tool display if attachment is unavailable. No build or additional runtime dependency is required.
+Requires **stable Pi >=1.8.0**; earlier releases are unsupported. Group folding was verified on the Pi 1.7.0 TUI before the baseline changed; real-TUI acceptance on Pi 1.8.0 is pending. Other layouts retain per-tool display if attachment is unavailable. Pi loads TypeScript directly. macOS desktop notifications require Xcode Command Line Tools on first use; the helper builds and caches automatically in the background.
 
 ```sh
 pi install git:github.com/llc2214926/pi-notice-control
@@ -248,11 +271,11 @@ pi install git:github.com/llc2214926/pi-notice-control
 
 Pi adds the package to your personal `settings.json`. To filter `pi-sandbox` startup notices, place this package before `npm:pi-sandbox` in `packages`.
 
-For a local installation, add the absolute path to `index.ts` first in your personal `extensions` list. Keep `index.ts`, `rules.ts`, `tool-display.ts`, and `tool-groups.ts` together. Choose one installation method and preserve existing settings.
+For a local installation, add the absolute path to `index.ts` first in your personal `extensions` list. Keep the complete repository directory, including `notify.ts` and `macos-notify.swift`. Choose one installation method and preserve existing settings.
 
 Save [notice-control.example.json](notice-control.example.json) as `~/.pi/agent/notice-control.json`, merging rather than overwriting existing rules. Disable the standalone `pi-minimal-write-edit.ts` if installed, then run `/reload` or restart Pi. Auto-discovered copies can be moved outside the extensions directory; remove explicit registrations if applicable.
 
-`PI_CODING_AGENT_DIR` or Pi 1.7.0’s `--agent-dir` changes the directory containing both personal settings and this configuration. Missing configuration produces a warning and leaves normal display intact.
+`PI_CODING_AGENT_DIR` or Pi 1.7.0’s `--agent-dir` changes the directory containing both personal settings and this configuration. Without a configuration file, display stays unchanged and macOS desktop notifications default to enabled.
 
 Filtering must load before notice producers. Pi 1.7.0 loads command-line extensions, project extensions, user extensions, package extensions, then built-ins. Project/user scopes load explicit entries before auto-discovered ones; project packages precede user packages, and each package list retains its order. For earlier interception, pass the local entry as the first `-e` argument:
 
@@ -290,6 +313,16 @@ Only the personal `notice-control.json` is read, never project rules. Use strict
 | `collapseCommandErrors` | `true` | Fold shell, browser, fetch, and search errors; `false` uses the original error renderer |
 | `errorMaxLines` | `5` | Maximum collapsed error lines; minimum `1` preserves a shell exit status when present |
 
+Desktop notifications default to enabled on **macOS interactive TUI sessions**. RPC, print/JSON, and background subagents do not send them. Set `notify.enabled: false` to disable. `notify.onCompleted` controls completion; `notify.onInterrupted` controls cancellation and terminal errors. Notification delivery waits until retries, compaction, and queued work settle.
+
+Install Xcode Command Line Tools with `xcode-select --install` if needed. At first load, macOS asks for notification permission for **Pi Notice Control**; click Allow. If denied, enable it in System Settings → Notifications → Pi Notice Control and choose Banners or Alerts. Focus mode and macOS policy can delay banners. Notifications contain only the task status and session name or ID.
+
+| Notification field (`notify`) | Default | Behavior |
+| --- | --- | --- |
+| `enabled` | `true` | Desktop notification master switch; `false` suppresses all OS notifications |
+| `onCompleted` | `true` | Show a notification when the task completes |
+| `onInterrupted` | `true` | Show a notification when the task is interrupted |
+
 Limits count **wrapped terminal rows**, including the omission hint and exit status, excluding the call header and Pi's outer padding. Values must be safe integers (`maxLines >= 0`, `errorMaxLines >= 1`). When space is tight, content or exit status takes priority over the omission hint. Narrow terminals abbreviate the status to `exit N`; other single lines may be shortened.
 
 Collapsed `write` / `edit` calls show the tool name and path. `bash` shows its first command line and an omitted-line count. Search tools (`search`, names ending in `_search` or starting with `search_`) show `query`, the first of `queries` plus a count, or `pattern`. Other call headers, including `read_symbol` and `module_report`, also collapse to one row. Renderers without a call header show the tool name, path, and symbol when available. Expanding restores the original renderer, or complete JSON arguments if it has no call renderer. `todo` is exempt.
@@ -300,7 +333,7 @@ Success previews keep the beginning, shell previews keep the end. Shell errors p
 
 Expand with Ctrl+O (the default binding) or click one tool where mouse support is available. Expanded views use the original renderer without this extension's line cap. Model results and session records are unchanged; Pi's own truncation and full-output file references still apply.
 
-The top-level `enabled` and `/notices on|off` control **notification filtering only**, independently of tool display.
+The top-level `enabled` and `/notices on|off` control **notification filtering only**, independently of tool display and desktop notifications.
 
 #### Consecutive tool groups
 
@@ -349,6 +382,8 @@ Unknown fields, invalid values, duplicate IDs, or empty matches invalidate the e
 | `/notices off` | Pause notification filtering for this session; keep recording |
 | `/notices on` | Enable notification filtering with valid configuration and an available notification hook |
 | `/notices reload` | Reload all configuration and reset the notification switch to top-level `enabled` |
+| `/notifications off` | Disable macOS desktop notifications for this session without changing JSON |
+| `/notifications on` | Re-enable macOS desktop notifications for this session without changing JSON |
 | `/tool-groups` | Choose a consecutive-tool group and toggle it |
 | `/tool-groups expand` / `collapse` | Expand/collapse all consecutive-tool groups |
 | `/task-process` | Select and toggle a level-three process group |
@@ -365,6 +400,7 @@ Commands do not modify JSON. Configuration reload refreshes tool display immedia
 - Management notices do not enter history. Configuration reload preserves history; Pi reload, session replacement, and exit clear it.
 - Notification filtering supports TUI / RPC `ctx.ui.notify()`; tool folding targets TUI. Print/JSON modes without a UI are unaffected.
 - Internal Pi notices, chat messages, permission dialogs, status bars, and desktop notifications are not filtered. Already displayed notices cannot be removed. Source-extension matching is unavailable.
+- Task completion, cancellation, or final errors raise a native macOS desktop notification, enabled by default after loading and configurable via the `notify` section.
 - Native `!` / `!!` shell output is unaffected by per-tool limits and tool grouping, but collapses with `task process` when inside a process. Images are outside per-tool text limits but are hidden with a collapsed group and restored on expansion. Historical tools without an available renderer keep host per-tool rendering.
 - Group folding depends on Pi's TUI layout; if attachment is unavailable, per-tool display and execution remain intact.
 - Other extensions that replace or retain notification hooks may bypass filtering; other tool renderers may affect the final display. Future host API changes may require adaptation.

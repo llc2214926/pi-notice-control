@@ -5,6 +5,7 @@ import { getAgentDir, VERSION, type ExtensionAPI, type ExtensionUIContext } from
 import { findRule, parseConfig, type Config, type NoticeType } from "./rules.ts";
 import { registerToolDisplay } from "./tool-display.ts";
 import { registerToolGroups } from "./tool-groups.ts";
+import { registerNotifications } from "./notify.ts";
 
 type Notice = { id: number; time: string; message: string; type: NoticeType; action: "hide" | "show"; rule?: string };
 const HISTORY_LIMIT = 100;
@@ -31,9 +32,16 @@ export default function noticeControl(pi: ExtensionAPI): void {
   registerToolDisplay(pi, () => config?.toolDisplay);
   const toolGroups = registerToolGroups(pi, () => config?.toolDisplay);
 
-  function reloadConfig(): void {
+  function reloadConfig(): Config | undefined {
     try {
-      config = parseConfig(JSON.parse(readFileSync(configPath, "utf8")));
+      let raw: unknown;
+      try {
+        raw = JSON.parse(readFileSync(configPath, "utf8"));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        raw = { rules: [] };
+      }
+      config = parseConfig(raw);
       enabled = config.enabled && restore !== undefined;
     } catch (error) {
       config = undefined;
@@ -41,6 +49,7 @@ export default function noticeControl(pi: ExtensionAPI): void {
       notify?.(`[notice-control] 配置加载失败，已停止过滤并恢复工具原始显示。${String(error)}`, "warning");
     }
     toolGroups.refresh();
+    return config;
   }
 
   pi.on("session_start", (_event, ctx) => {
@@ -56,6 +65,7 @@ export default function noticeControl(pi: ExtensionAPI): void {
     const ui = ctx.ui;
     const original = ui.notify;
     notify = (message, type) => original.call(ui, message, type);
+    const loaded = reloadConfig();
     let active = true;
     const wrapper: ExtensionUIContext["notify"] = (message, type) => {
       if (!active) return original.call(ui, message, type);
@@ -97,8 +107,30 @@ export default function noticeControl(pi: ExtensionAPI): void {
       // 后装的包装可能仍引用 wrapper；停用它，但不覆盖别人的包装。
       if (ui.notify === wrapper) ui.notify = original;
     };
-    reloadConfig();
+    enabled = loaded?.enabled === true;
     toolGroups.start(ctx);
+  });
+
+  registerNotifications(pi, () => config?.notify, () => notify);
+
+  pi.registerCommand("notifications", {
+    description: "临时开启或关闭桌面通知",
+    getArgumentCompletions: (prefix) => ["on", "off"]
+      .filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value })),
+    handler: async (args, ctx) => {
+      if (!ctx.hasUI || !notify) return;
+      const command = args.trim();
+      if (command === "on" || command === "off") {
+        if (!config) {
+          notify("[notice-control] 配置无效，无法修改桌面通知开关。", "warning");
+          return;
+        }
+        config.notify.enabled = command === "on";
+        notify(`[notice-control] 桌面通知${config.notify.enabled ? "开启" : "关闭"}（仅当前会话，不修改 JSON）。`, "info");
+        return;
+      }
+      notify("用法：/notifications [on|off]", "info");
+    },
   });
 
   pi.on("session_shutdown", () => {
@@ -120,7 +152,7 @@ export default function noticeControl(pi: ExtensionAPI): void {
       const command = args.trim();
       if (command === "reload") {
         reloadConfig();
-        if (config) notify(`[notice-control] 已载入 ${config.rules.length} 条规则，过滤${enabled ? "开启" : "关闭"}；工具精简${config.toolDisplay?.enabled ? "开启" : "关闭"}。`, "info");
+        if (config) notify(`[notice-control] 已载入 ${config.rules.length} 条规则，过滤${enabled ? "开启" : "关闭"}；工具精简${config.toolDisplay?.enabled ? "开启" : "关闭"}；桌面通知${config.notify.enabled ? "开启" : "关闭"}。`, "info");
         return;
       }
       if (command === "on" || command === "off") {

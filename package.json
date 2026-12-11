@@ -1,14 +1,14 @@
 {
   "name": "pi-notice-control",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
-  "description": "Configurable Pi notification filtering, tool output folding, and in-memory notice history",
+  "description": "Pi notification filtering, tool output folding, and macOS desktop notifications",
   "keywords": ["pi-package"],
   "pi": {
     "extensions": ["./index.ts"]
   },
-  "files": ["index.ts", "rules.ts", "tool-display.ts", "tool-groups.ts", "notice-control.example.json", "README.md"],
+  "files": ["index.ts", "rules.ts", "tool-display.ts", "tool-groups.ts", "notify.ts", "macos-notify.swift", "notice-control.example.json", "README.md"],
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=1.8.0",
     "@earendil-works/pi-tui": ">=1.8.0"
@@ -21,6 +21,6 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --experimental-test-module-mocks --test tests/*.test.mjs"
   }
 }
