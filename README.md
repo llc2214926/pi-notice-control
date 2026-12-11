@@ -47,7 +47,7 @@ Pi 会将包登记到个人 `settings.json` 的 `packages` 列表，默认对所
 }
 ```
 
-合并到已有配置，不要覆盖其他扩展或设置。保留完整仓库目录，包含 `notify.ts` 和 `macos-notify.swift`；日常使用无需安装开发依赖。两种安装方式选一种，避免加载多个副本。
+合并到已有配置，不要覆盖其他扩展或设置。保留完整仓库目录，包含 `notify.ts`；日常使用无需安装开发依赖。两种安装方式选一种，避免加载多个副本。
 
 #### 初始化与迁移
 
@@ -109,7 +109,7 @@ pi -e /absolute/path/to/pi-notice-control/index.ts
 
 **桌面通知**：仅在 macOS 的交互式 TUI 会话中默认开启，RPC、print/JSON 和后台子代理不弹出。设 `notify.enabled: false` 关闭；`notify.onCompleted` 控制完成通知，`notify.onInterrupted` 控制取消及失败通知。重试、工具错误和排队工作仍在继续时不会提前提示完成。
 
-首次使用需要 **Xcode Command Line Tools**；未安装时先运行 `xcode-select --install`。扩展会在后台自动编译并缓存通知助手，加载时请求系统授权。macOS 弹出请求时请点击“允许”；拒绝后可在“系统设置 → 通知 → Pi Notice Control”中重新开启，并选择横幅或提醒。已授权后直接复用，升级助手保留同一应用身份。专注模式或系统通知策略仍可能延迟横幅。
+首次使用直接调用 macOS 自带的 `osascript` 发送通知，不需要 Xcode Command Line Tools，也不会在缓存目录编译或安装 Swift 助手。macOS 可能会把通知权限归到当前终端或 `osascript`，请在“系统设置 → 通知”中允许对应来源；这个系统授权不能由扩展代替用户确认。专注模式或系统通知策略仍可能延迟横幅。
 
 通知只包含任务状态和会话名称（无名称时使用会话 ID），不包含模型回复或工具输出。
 
@@ -263,7 +263,7 @@ Notification filtering and three-level folding for [Pi](https://pi.dev/). Simpli
 
 ### Installation
 
-Requires **stable Pi >=1.8.0**; earlier releases are unsupported. Group folding was verified on the Pi 1.7.0 TUI before the baseline changed; real-TUI acceptance on Pi 1.8.0 is pending. Other layouts retain per-tool display if attachment is unavailable. Pi loads TypeScript directly. macOS desktop notifications require Xcode Command Line Tools on first use; the helper builds and caches automatically in the background.
+Requires **stable Pi >=1.8.0**; earlier releases are unsupported. Group folding was verified on the Pi 1.7.0 TUI before the baseline changed; real-TUI acceptance on Pi 1.8.0 is pending. Other layouts retain per-tool display if attachment is unavailable. Pi loads TypeScript directly. macOS desktop notifications call the built-in `osascript`; no Xcode Command Line Tools or runtime compilation is required.
 
 ```sh
 pi install git:github.com/llc2214926/pi-notice-control
@@ -271,7 +271,7 @@ pi install git:github.com/llc2214926/pi-notice-control
 
 Pi adds the package to your personal `settings.json`. To filter `pi-sandbox` startup notices, place this package before `npm:pi-sandbox` in `packages`.
 
-For a local installation, add the absolute path to `index.ts` first in your personal `extensions` list. Keep the complete repository directory, including `notify.ts` and `macos-notify.swift`. Choose one installation method and preserve existing settings.
+For a local installation, add the absolute path to `index.ts` first in your personal `extensions` list. Keep the complete repository directory, including `notify.ts`. Choose one installation method and preserve existing settings.
 
 Save [notice-control.example.json](notice-control.example.json) as `~/.pi/agent/notice-control.json`, merging rather than overwriting existing rules. Disable the standalone `pi-minimal-write-edit.ts` if installed, then run `/reload` or restart Pi. Auto-discovered copies can be moved outside the extensions directory; remove explicit registrations if applicable.
 
@@ -315,7 +315,7 @@ Only the personal `notice-control.json` is read, never project rules. Use strict
 
 Desktop notifications default to enabled on **macOS interactive TUI sessions**. RPC, print/JSON, and background subagents do not send them. Set `notify.enabled: false` to disable. `notify.onCompleted` controls completion; `notify.onInterrupted` controls cancellation and terminal errors. Notification delivery waits until retries, compaction, and queued work settle.
 
-Install Xcode Command Line Tools with `xcode-select --install` if needed. At first load, macOS asks for notification permission for **Pi Notice Control**; click Allow. If denied, enable it in System Settings → Notifications → Pi Notice Control and choose Banners or Alerts. Focus mode and macOS policy can delay banners. Notifications contain only the task status and session name or ID.
+macOS desktop notifications call the built-in `/usr/bin/osascript`; no Xcode Command Line Tools are required and no helper is compiled at runtime. macOS may list the notification source as the current terminal or `osascript`; allow that source in System Settings → Notifications. Focus mode and macOS policy can delay banners. Notifications contain only the task status and session name or ID.
 
 | Notification field (`notify`) | Default | Behavior |
 | --- | --- | --- |

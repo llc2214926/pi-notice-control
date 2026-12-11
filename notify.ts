@@ -1,57 +1,20 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { getAgentDir, type AgentActivityOutcome, type ExtensionAPI, type ExtensionContext, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import { type AgentActivityOutcome, type ExtensionAPI, type ExtensionContext, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { NotifyConfig } from "./rules.ts";
 
 const execute = promisify(execFile);
-const BUNDLE_ID = "dev.pi.notice-control";
-const APP_NAME = "Pi Notice Control";
-const INFO = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
-<key>CFBundleName</key><string>${APP_NAME}</string>
-<key>CFBundleDisplayName</key><string>${APP_NAME}</string>
-<key>CFBundleExecutable</key><string>pi-notice</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>LSUIElement</key><true/>
-<key>LSBackgroundOnly</key><true/>
-</dict></plist>`;
+const OSASCRIPT = "/usr/bin/osascript";
 
-async function buildHelper(): Promise<string> {
-  const source = await readFile(new URL("./macos-notify.swift", import.meta.url));
-  const version = createHash("sha256").update(source).update(INFO).update(process.arch).digest("hex").slice(0, 16);
-  const root = join(getAgentDir(), "cache", "notice-control");
-  const target = join(root, version);
-  const executable = join(target, `${APP_NAME}.app`, "Contents", "MacOS", "pi-notice");
-  if (existsSync(executable)) return executable;
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const temporary = await mkdtemp(join(root, "build-"));
-  try {
-    const app = join(temporary, `${APP_NAME}.app`);
-    await mkdir(join(app, "Contents", "MacOS"), { recursive: true });
-    await writeFile(join(app, "Contents", "Info.plist"), INFO);
-    const options = { timeout: 120_000, maxBuffer: 64 * 1024 };
-    await execute("/usr/bin/xcrun", ["swiftc", fileURLToPath(new URL("./macos-notify.swift", import.meta.url)), "-O", "-o", join(app, "Contents", "MacOS", "pi-notice")], options);
-    // 固定指定要求，让重编译后的助手继续使用相同通知身份。
-    await execute("/usr/bin/codesign", ["--force", "--sign", "-", "-r", `=designated => identifier "${BUNDLE_ID}"`, app], options);
-    try {
-      await rename(temporary, target);
-    } catch (error) {
-      // 多个会话首次加载时，可复用先完成编译的完整应用。
-      if (!existsSync(executable) || !["EEXIST", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-    }
-    return executable;
-  } finally {
-    await rm(temporary, { recursive: true, force: true });
-  }
+function appleScriptString(value: string): string {
+  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"`;
+}
+
+async function sendWithOsascript(args: string[]): Promise<void> {
+  if (args[0] === "prepare") return;
+  if (args[0] !== "send" || args.length !== 3) throw new Error("Invalid notification arguments");
+  const script = `display notification ${appleScriptString(args[2])} with title ${appleScriptString(args[1])} sound name "default"`;
+  await execute(OSASCRIPT, ["-e", script], { timeout: 120_000, maxBuffer: 16 * 1024 });
 }
 
 function displayText(text: string): string {
@@ -63,7 +26,6 @@ export function registerNotifications(
   getConfig: () => NotifyConfig | undefined,
   getWarning: () => ExtensionUIContext["notify"] | undefined,
 ): void {
-  let helper: Promise<string> | undefined;
   let outcome: AgentActivityOutcome | undefined;
   let generation = 0;
   const warned = new Set<string>();
@@ -76,19 +38,12 @@ export function registerNotifications(
   const notify = async (args: string[]): Promise<void> => {
     const current = generation;
     try {
-      helper ??= buildHelper().catch((error: unknown) => { helper = undefined; throw error; });
-      const executable = await helper;
+      await new Promise<void>((resolve) => setImmediate(resolve));
       if (current !== generation || !getConfig()?.enabled) return;
-      const { stdout } = await execute(executable, args, { timeout: 120_000, maxBuffer: 16 * 1024 });
+      await sendWithOsascript(args);
       if (current !== generation) return;
-      const result = JSON.parse(stdout) as { status?: string; message?: string };
-      if (result.status === "denied" || result.status === "alerts-disabled") {
-        warn(result.status, `请在系统设置 → 通知 → ${APP_NAME} 中允许通知并选择横幅或提醒；macOS 的“允许”需要你本人确认。`);
-      } else if (result.status !== "ready" && result.status !== "sent") {
-        throw new Error(result.message ?? "通知助手未返回有效状态");
-      }
     } catch (error) {
-      if (current === generation) warn("error", `桌面通知不可用。首次使用需要 Xcode Command Line Tools（xcode-select --install）。${String(error)}`);
+      if (current === generation) warn("error", `桌面通知不可用。请检查 macOS 通知设置，并允许当前终端或 osascript 发送通知。${String(error)}`);
     }
   };
 

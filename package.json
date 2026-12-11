@@ -1,6 +1,6 @@
 {
   "name": "pi-notice-control",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Pi notification filtering, tool output folding, and macOS desktop notifications",
@@ -8,7 +8,7 @@
   "pi": {
     "extensions": ["./index.ts"]
   },
-  "files": ["index.ts", "rules.ts", "tool-display.ts", "tool-groups.ts", "notify.ts", "macos-notify.swift", "notice-control.example.json", "README.md"],
+  "files": ["index.ts", "rules.ts", "tool-display.ts", "tool-groups.ts", "notify.ts", "notice-control.example.json", "README.md"],
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=1.8.0",
     "@earendil-works/pi-tui": ">=1.8.0"
