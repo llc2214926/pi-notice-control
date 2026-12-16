@@ -3,14 +3,16 @@ import { copyToClipboard, getMarkdownTheme, type ExtensionUIContext, type Theme 
 import { Markdown, truncateToWidth, visibleWidth, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 
 type Notify = ExtensionUIContext["notify"];
-type CopyTarget = { row: number; start: number; code: string };
-type DecorationOptions = { enabled: () => boolean; theme: () => Theme; notify?: () => Notify | undefined; copy?: (text: string) => Promise<void> };
+type CopyTarget = { row: number; start: number; width: number; code: string; index: number };
+type DecorationOptions = { enabled: () => boolean; theme: () => Theme; notify?: () => Notify | undefined; copy?: (text: string) => Promise<void>; requestRender?: () => void };
 type FencedBlock = { code: string; markdown: string; language: string };
 type Decoration = DecorationOptions & {
   copy: (text: string) => Promise<void>;
   source?: string;
   renderedSource?: string;
   codes: string[];
+  feedbackUntil: Map<number, number>;
+  feedbackTimer?: ReturnType<typeof setInterval>;
   width?: number;
   themeValue?: Theme;
   nativeLines?: readonly string[];
@@ -69,12 +71,14 @@ export function fencedCodeBlockContents(markdown: string): string[] {
   return fencedCodeBlocks(markdown).map((block) => block.code);
 }
 
-export async function copyCodeBlock(code: string, notify?: () => Notify | undefined, copy = copyToClipboard): Promise<void> {
+export async function copyCodeBlock(code: string, notify?: () => Notify | undefined, copy = copyToClipboard): Promise<boolean> {
   try {
     await copy(code);
     notify?.()?.("[notice-control] 代码块已复制。", "info");
+    return true;
   } catch (error) {
     notify?.()?.(`[notice-control] 复制失败：${String(error)}`, "warning");
+    return false;
   }
 }
 
@@ -85,29 +89,41 @@ function markdownSource(markdown: Markdown): { text: string; paddingX: number } 
   return { text: internals.text, paddingX: Number.isSafeInteger(internals.paddingX) ? internals.paddingX as number : 0 };
 }
 
-function decorateLines(lines: readonly string[], source: { text: string; paddingX: number }, width: number, theme: Theme): { lines: readonly string[]; targets: CopyTarget[] } {
+function decorateLines(lines: readonly string[], source: { text: string; paddingX: number }, width: number, theme: Theme, feedbackUntil: Map<number, number>): { lines: readonly string[]; targets: CopyTarget[] } {
   const output = [...lines];
   const targets: CopyTarget[] = [];
   const plain = lines.map((line) => stripVTControlCharacters(line).trimEnd());
   let cursor = 0;
-  for (const block of fencedCodeBlocks(source.text)) {
+  const blocks = fencedCodeBlocks(source.text);
+  for (const [index, block] of blocks.entries()) {
     const reference = new Markdown(block.markdown, source.paddingX, 0, getMarkdownTheme()).render(width)
       .map((line) => stripVTControlCharacters(line).trimEnd());
     const row = plain.findIndex((line, index) => index >= cursor && line === reference[0]
       && reference.every((expected, offset) => plain[index + offset] === expected));
     if (row === -1) continue;
     cursor = row + reference.length;
-    const label = "Copy";
-    const labelStart = width - source.paddingX - visibleWidth(label);
+    const seconds = Math.ceil(((feedbackUntil.get(index) ?? 0) - Date.now()) / 1000);
+    if (seconds <= 0) feedbackUntil.delete(index);
+    const label = seconds > 0 ? "复制成功" : "Copy";
+    const countdown = seconds > 0 ? ` ${seconds}秒` : "";
+    const labelWidth = visibleWidth(label + countdown);
+    const labelStart = width - source.paddingX - labelWidth;
     if (labelStart <= source.paddingX + 4) continue;
     const header = truncateToWidth(`╭─ ${block.language}`, labelStart - source.paddingX - 1);
     output[row] = " ".repeat(source.paddingX) + theme.fg("mdCodeBlockBorder", header)
-      + " ".repeat(labelStart - source.paddingX - visibleWidth(header)) + theme.fg("accent", label);
+      + " ".repeat(labelStart - source.paddingX - visibleWidth(header))
+      + theme.fg("accent", label) + (countdown ? theme.fg("muted", countdown) : "");
     output[row + reference.length - 1] = " ".repeat(source.paddingX)
       + theme.fg("mdCodeBlockBorder", "╰" + "─".repeat(Math.max(0, width - source.paddingX * 2 - 1)));
-    targets.push({ row, start: labelStart, code: block.code });
+    targets.push({ row, start: labelStart, width: labelWidth, code: block.code, index });
   }
   return { lines: output, targets };
+}
+
+function stopFeedback(decoration: Decoration): void {
+  if (decoration.feedbackTimer) clearInterval(decoration.feedbackTimer);
+  decoration.feedbackTimer = undefined;
+  decoration.feedbackUntil.clear();
 }
 
 function bindCopyBehavior(markdown: Markdown, decoration: Decoration): void {
@@ -129,6 +145,7 @@ function bindCopyBehavior(markdown: Markdown, decoration: Decoration): void {
       return nativeLines;
     }
     if (decoration.source !== source.text) {
+      stopFeedback(decoration);
       decoration.source = source.text;
       decoration.codes = fencedCodeBlockContents(source.text);
     }
@@ -142,7 +159,7 @@ function bindCopyBehavior(markdown: Markdown, decoration: Decoration): void {
       && decoration.themeValue === theme && decoration.nativeLines === nativeLines && decoration.renderedLines) {
       return decoration.renderedLines;
     }
-    const rendered = decorateLines(nativeLines, source, width, theme);
+    const rendered = decorateLines(nativeLines, source, width, theme, decoration.feedbackUntil);
     decoration.width = width;
     decoration.themeValue = theme;
     decoration.nativeLines = nativeLines;
@@ -161,9 +178,27 @@ function bindCopyBehavior(markdown: Markdown, decoration: Decoration): void {
   };
   interactive.handleMouse = (event) => {
     if (decoration.enabled() && event.type === "click" && event.button === "left") {
-      const target = decoration.targets.find(({ row, start }) => row === event.y && event.x >= start && event.x < start + 4);
+      const target = decoration.targets.find(({ row, start, width: targetWidth }) => row === event.y && event.x >= start && event.x < start + targetWidth);
       if (target) {
-        void copyCodeBlock(target.code, decoration.notify, decoration.copy);
+        void copyCodeBlock(target.code, decoration.notify, decoration.copy).then((copied) => {
+          if (!copied || !decoration.enabled()) return;
+          decoration.feedbackUntil.set(target.index, Date.now() + 3000);
+          markdown.invalidate();
+          decoration.requestRender?.();
+          if (!decoration.feedbackTimer) {
+            decoration.feedbackTimer = setInterval(() => {
+              const now = Date.now();
+              for (const [index, until] of decoration.feedbackUntil) if (until <= now) decoration.feedbackUntil.delete(index);
+              markdown.invalidate();
+              decoration.requestRender?.();
+              if (!decoration.feedbackUntil.size) {
+                clearInterval(decoration.feedbackTimer);
+                decoration.feedbackTimer = undefined;
+              }
+            }, 1000);
+            decoration.feedbackTimer.unref?.();
+          }
+        });
         return { handled: true };
       }
     }
@@ -179,9 +214,10 @@ export function decorateMarkdownCodeBlocks(markdown: Markdown, options: Decorati
     existing.theme = options.theme;
     existing.notify = options.notify;
     existing.copy = options.copy ?? copyToClipboard;
+    existing.requestRender = options.requestRender;
     return;
   }
-  const decoration: Decoration = { ...options, copy: options.copy ?? copyToClipboard, codes: [], targets: [], descriptors: {} };
+  const decoration: Decoration = { ...options, copy: options.copy ?? copyToClipboard, codes: [], feedbackUntil: new Map(), targets: [], descriptors: {} };
   decorations.set(markdown, decoration);
   bindCopyBehavior(markdown, decoration);
 }
@@ -191,6 +227,7 @@ export function restoreMarkdownCodeBlocks(markdown: Markdown): void {
   if (!decoration) return;
   decoration.enabled = () => false;
   decoration.targets = [];
+  stopFeedback(decoration);
   for (const key of ["render", "invalidate", "handleMouse"] as const) {
     if ((markdown as InteractiveMarkdown)[key] !== decoration.wrappers?.[key]) continue;
     const descriptor = decoration.descriptors[key];
@@ -203,7 +240,7 @@ export function restoreMarkdownCodeBlocks(markdown: Markdown): void {
 export function markdownWithCodeBlockCopy(
   text: string,
   theme: Theme,
-  options: Pick<DecorationOptions, "enabled" | "notify" | "copy">,
+  options: Pick<DecorationOptions, "enabled" | "notify" | "copy" | "requestRender">,
 ): Markdown | undefined {
   if (!fencedCodeBlockContents(text).length) return undefined;
   const markdown = new Markdown(text, 0, 0, getMarkdownTheme());

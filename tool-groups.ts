@@ -44,6 +44,8 @@ type AssistantPart = { component: Component; body: boolean; slot: number; output
 type FoldState = { sessionId: string; expandedById: Map<string, boolean> };
 const FOLD_STATE_KEY = Symbol.for("pi-notice-control.fold-state.v1");
 const PROCESS_BACKGROUNDS = { dark: okhslColor(85, 0.65, 0.23), light: okhslColor(85, 0.65, 0.91) };
+const GROUP_COMMANDS: Record<GroupKind, string> = { tools: "tool-groups", process: "task-process", history: "earlier-history" };
+const OSC133_MARKER = new RegExp(`${String.fromCharCode(27)}\\]133;[ABC](?:\\x07|${String.fromCharCode(27)}\\\\)`, "g");
 
 function foldStateFor(sessionId: string): Map<string, boolean> {
   const shared = globalThis as typeof globalThis & { [key: symbol]: unknown };
@@ -75,7 +77,7 @@ class Indent extends Container {
     return super.render(innerWidth).map((line) => {
       // Scrollbar anchors can precede Pi's markers; keep OSC133 before both anchors and indentation.
       let prefix = "";
-      const content = line.replace(/\x1b\]133;[ABC](?:\x07|\x1b\\)/g, (marker) => { prefix += marker; return ""; });
+      const content = line.replace(OSC133_MARKER, (marker) => { prefix += marker; return ""; });
       const indent = this.rail && pad ? this.rail + " ".repeat(pad - 1) : " ".repeat(pad);
       return prefix + indent + truncateToWidth(content, innerWidth);
     });
@@ -205,8 +207,9 @@ class FoldGroup extends Container {
         let color: "toolTitle" | "warning" | "error" = "toolTitle";
         if (pending || warning) color = "warning";
         if (failed) color = "error";
+        const command = GROUP_COMMANDS[this.kind];
         const line = " ".repeat(pad) + truncateToWidth(this.ui.theme.fg(color, this.label())
-          + this.ui.theme.fg("muted", ` · /${this.kind === "process" ? "task-process" : this.kind === "history" ? "earlier-history" : "tool-groups"}`), Math.max(0, width - pad));
+          + this.ui.theme.fg("muted", ` · /${command}`), Math.max(0, width - pad));
         if (this.kind === "tools") return [line];
         const bg = this.ui.theme.appearance === "light" ? PROCESS_BACKGROUNDS.light : PROCESS_BACKGROUNDS.dark;
         return [this.ui.theme.style(line + " ".repeat(Math.max(0, width - visibleWidth(line))), { bg })];
@@ -230,7 +233,9 @@ class FoldGroup extends Container {
       if (state.result?.isError) failed++;
       if (fullOutputWarning(state.result)) outputErrors++;
     }
-    const kind = this.kind === "process" ? "task process" : this.kind === "history" ? "earlier history" : category(this.members[0].state.toolName);
+    const kind = this.kind === "tools"
+      ? category(this.members[0].state.toolName)
+      : { process: "task process", history: "earlier history" }[this.kind];
     const details: string[] = [];
     if (failed) details.push(`failed ${failed}`);
     if (outputErrors) details.push(`output save failed ${outputErrors}`);
@@ -266,7 +271,7 @@ class FoldGroup extends Container {
   }
 }
 
-function decorateAssistantMarkdown(component: Component, enabled: () => boolean, ui: ExtensionUIContext, seen = new WeakSet<Component>()): void {
+function decorateAssistantMarkdown(component: Component, enabled: () => boolean, ui: ExtensionUIContext, requestRender: () => void, seen = new WeakSet<Component>()): void {
   if (seen.has(component)) return;
   seen.add(component);
   if (component instanceof AssistantMessageComponent) {
@@ -274,12 +279,12 @@ function decorateAssistantMarkdown(component: Component, enabled: () => boolean,
     const state = component as unknown as { contentContainer?: unknown };
     if (state.contentContainer instanceof Container) {
       for (const child of state.contentContainer.children) {
-        if (child instanceof Markdown) decorateMarkdownCodeBlocks(child, { enabled, theme: () => ui.theme, notify: () => ui.notify });
+        if (child instanceof Markdown) decorateMarkdownCodeBlocks(child, { enabled, theme: () => ui.theme, notify: () => ui.notify, requestRender });
       }
     }
     return;
   }
-  if (component instanceof Container) for (const child of component.children) decorateAssistantMarkdown(child, enabled, ui, seen);
+  if (component instanceof Container) for (const child of component.children) decorateAssistantMarkdown(child, enabled, ui, requestRender, seen);
 }
 
 function restoreMarkdown(component: Component, seen = new WeakSet<Component>()): void {
@@ -386,7 +391,7 @@ export function attachToolGroups(
     const config = getConfig();
     const historyContent = new Container();
     for (const child of chat.children) if (isArchivedTranscript(child)) child.render(width);
-    decorateAssistantMarkdown(chat, markdownCodeBlocks, ui);
+    decorateAssistantMarkdown(chat, markdownCodeBlocks, ui, () => tui.requestRender());
     if (!config?.enabled) return originalRender.call(chat, width);
     const compactionSummary = chat.children.find(isPiCompactionSummary);
     let inEarlierHistory = Boolean(config?.collapseTaskProcess && compactionSummary);
@@ -583,12 +588,13 @@ export function attachToolGroups(
   chat.handleMouse = mouse;
 
   return {
-    list(kind: GroupKind = "tools") { chat.render(tui.terminal.columns); return [...(kind === "process" ? processes : kind === "history" ? histories : groups)]; },
+    list(kind: GroupKind = "tools") { chat.render(tui.terminal.columns); return [...({ tools: groups, process: processes, history: histories }[kind])]; },
     setExpanded(expanded: boolean, kind: GroupKind = "tools") {
       if (kind === "process") defaultProcessExpanded = expanded;
       else if (kind === "history") defaultHistoryExpanded = expanded;
       else defaultExpanded = expanded;
-      for (const group of kind === "process" ? processes : kind === "history" ? histories : groups) group.setExpanded(expanded);
+      const selectedGroups = { tools: groups, process: processes, history: histories }[kind];
+      for (const group of selectedGroups) group.setExpanded(expanded);
       tui.requestRender();
     },
     collapseAll() {
@@ -660,7 +666,12 @@ export function registerToolGroups(pi: ExtensionAPI, getConfig: () => ToolDispla
         const current = active;
         const groups = current.list(kind);
         if (!groups.length) {
-          ctx.ui.notify(kind === "tools" ? "暂无连续工具组（至少两条同类别调用）。" : kind === "process" ? "暂无 task process。" : "暂无 earlier history。", "info");
+          const message = {
+            tools: "暂无连续工具组（至少两条同类别调用）。",
+            process: "暂无 task process。",
+            history: "暂无 earlier history。",
+          }[kind];
+          ctx.ui.notify(message, "info");
           return;
         }
         if (command) {

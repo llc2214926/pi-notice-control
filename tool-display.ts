@@ -96,10 +96,10 @@ function limitLines(component: Component, maxLines: number, keepEnd: boolean, th
   };
 }
 
-function markdownOutput(text: string, theme: Theme, previous: BaseComponents, enabled: () => boolean, notify: () => ExtensionUIContext["notify"] | undefined): Component | undefined {
+function markdownOutput(text: string, theme: Theme, previous: BaseComponents, enabled: () => boolean, notify: () => ExtensionUIContext["notify"] | undefined, requestRender: () => void): Component | undefined {
   if (!enabled()) return undefined;
   if (previous.markdown?.text !== text || previous.markdown.theme !== theme) {
-    previous.markdown = { text, theme, component: markdownWithCodeBlockCopy(text, theme, { enabled, notify }) };
+    previous.markdown = { text, theme, component: markdownWithCodeBlockCopy(text, theme, { enabled, notify, requestRender }) };
   }
   return previous.markdown.component;
 }
@@ -164,7 +164,7 @@ export function toolDisplayRenderer(
         });
         const rawText = resultText(result);
         const native = previous.result ?? new Text(theme.fg("toolOutput", rawText), 0, 0);
-        const component = markdownOutput(rawText, theme, previous, markdownCodeBlocks, getNotify) ?? native;
+        const component = markdownOutput(rawText, theme, previous, markdownCodeBlocks, getNotify, context.invalidate) ?? native;
         if (!folded) return component;
         const warning = shell ? fullOutputWarning(result) : undefined;
         if (context.isError) {
@@ -175,13 +175,13 @@ export function toolDisplayRenderer(
           const status = /^Command exited with code -?\d+$/.test(lastLine) ? lines.pop()!.trim() : undefined;
           const text = lines.join("\n");
           const fallback = new Text(theme.fg("toolOutput", text), 0, 0);
-          const output = markdownOutput(text, theme, previous, markdownCodeBlocks, getNotify) ?? fallback;
+          const output = markdownOutput(text, theme, previous, markdownCodeBlocks, getNotify, context.invalidate) ?? fallback;
           return limitLines(output, config.errorMaxLines, true, theme, context, status, warning);
         }
         if (warning) {
           const text = resultText(result, warning);
           const fallback = new Text(theme.fg("toolOutput", text), 0, 0);
-          const output = markdownOutput(text, theme, previous, markdownCodeBlocks, getNotify) ?? fallback;
+          const output = markdownOutput(text, theme, previous, markdownCodeBlocks, getNotify, context.invalidate) ?? fallback;
           return limitLines(output, config.maxLines, true, theme, context, undefined, warning);
         }
         if (config.maxLines === 0) return new Container();
