@@ -41,7 +41,8 @@ function notificationAction(): { execute: string } | { activate: string } | unde
   end repeat
   activate
 end tell`;
-      return { execute: `${OSASCRIPT} -e ${shellString(script)}` };
+      // node-notifier rewrites embedded newlines, so pass each AppleScript line as its own -e argument.
+      return { execute: `${OSASCRIPT} ${script.split("\n").map((line) => `-e ${shellString(line.trim())}`).join(" ")}` };
     }
     return { activate: "com.googlecode.iterm2" };
   }
