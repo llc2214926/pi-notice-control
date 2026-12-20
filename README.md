@@ -20,7 +20,7 @@
 - 成功结果默认隐藏，也可配置最大显示行数；shell、`agent_browser`、`fetch`、`search` 系列的错误默认最多 5 行，shell 错误保留 `Command exited with code N`。
 - 工具结果中的 fenced code block 默认使用 Pi 的 Markdown 样式；模型正文沿用原生 Markdown。两者的代码块右上角均显示 `Copy`，在支持鼠标的 TUI 中点击即可复制块内文本，也可用 `/copy-code` 选择模型回复中的代码块。顶层 `markdownCodeBlocks: false` 可关闭扩展增强。
 - 展开工具后恢复原渲染器的完整显示；配置无效时停止过滤和精简，避免沿用旧的隐藏策略。
-- 任务完成、最终失败或扩展后台任务自动停止时发送 macOS 桌面通知；加载默认开启，使用 `notify` 配置关闭或控制完成/中断通知。用户手动中断不通知。
+- 任务完成、最终失败或扩展后台任务自动停止时发送 macOS 桌面通知；点击通知可切回发出通知的 iTerm2 会话。加载默认开启，使用 `notify` 配置关闭或控制完成/中断通知。用户手动中断不通知。
 
 > 隐藏安全提醒不等于改变安全策略。示例只隐藏“允许所有域名”的通知，`allowedDomains: ["*"]` 仍然允许所有域名。
 
@@ -126,9 +126,10 @@ pi.events.emit("pi-notice-control:notification", {
 ```
 
 
-首次使用直接调用 macOS 自带的 `osascript` 发送通知，不需要 Xcode Command Line Tools，也不会在缓存目录编译或安装 Swift 助手。macOS 可能会把通知权限归到当前终端或 `osascript`，请在“系统设置 → 通知”中允许对应来源；这个系统授权不能由扩展代替用户确认。专注模式或系统通知策略仍可能延迟横幅。
+首次通知通过扩展依赖 `node-notifier` 附带的 `terminal-notifier` 发送，不需要安装 Homebrew 工具或 Xcode Command Line Tools。点击 iTerm2 通知会选中原来的 session、标签页和窗口；Apple Terminal 通知会激活 Terminal。macOS 通知权限归到 Terminal Notifier，请在“系统设置 → 通知”中允许它；首次点击 iTerm2 通知时，macOS 也可能要求允许 Terminal Notifier 控制 iTerm2。专注模式或系统通知策略仍可能延迟横幅。
 
-- 通知正文只包含任务状态与会话名称，或扩展显式提供的通知内容；通知事件调用方应避免包含敏感信息。模型回复和工具输出不会自动发送。
+- 完成和失败通知显示当前会话名称；没有会话名称时显示最近一条用户任务内容的前 40 个字符。超长名称以 `…` 截断，不再回退到会话 ID。扩展主动发送的通知保留其显式内容。
+- 通知正文只包含任务状态与会话/任务名称，或扩展显式提供的通知内容；通知事件调用方应避免包含敏感信息。模型回复和工具输出不会自动发送。
 
 #### 工具显示
 
@@ -284,7 +285,7 @@ Fenced blocks in tool output use Pi's Markdown code rendering by default. Assist
 
 ### Installation
 
-Requires **stable Pi >=1.8.0**; earlier releases are unsupported. Group folding was verified on the Pi 1.7.0 TUI before the baseline changed; real-TUI acceptance on Pi 1.8.0 is pending. Other layouts retain per-tool display if attachment is unavailable. Pi loads TypeScript directly. macOS desktop notifications call the built-in `osascript`; no Xcode Command Line Tools or runtime compilation is required.
+Requires **stable Pi >=1.8.0**; earlier releases are unsupported. Group folding was verified on the Pi 1.7.0 TUI before the baseline changed; real-TUI acceptance on Pi 1.8.0 is pending. Other layouts retain per-tool display if attachment is unavailable. Pi loads TypeScript directly. macOS notifications use the `terminal-notifier` binary bundled by `node-notifier`; no Homebrew tool or Xcode Command Line Tools are needed.
 
 ```sh
 pi install git:github.com/llc2214926/pi-notice-control
@@ -351,9 +352,9 @@ pi.events.emit("pi-notice-control:notification", {
 });
 ```
 
-macOS desktop notifications call the built-in `/usr/bin/osascript`; no Xcode Command Line Tools are required and no helper is compiled at runtime. macOS may list the notification source as the current terminal or `osascript`; allow that source in System Settings → Notifications. Focus mode and macOS policy can delay banners.
+macOS desktop notifications use the `terminal-notifier` binary bundled by `node-notifier`, so no Homebrew tool or Xcode Command Line Tools are needed. Clicking an iTerm2 notification selects and focuses its original session, tab, and window; an Apple Terminal notification activates Terminal. Allow Terminal Notifier under System Settings → Notifications. The first iTerm2 click may also ask macOS to allow Terminal Notifier to control iTerm2. Focus mode and macOS policy can delay banners.
 
-Notification content contains the task status and session name, or text explicitly supplied by an extension. Extension authors should not include sensitive data; model replies and tool output are never sent automatically.
+Notification content contains the task status and session name; unnamed sessions show the latest user task text truncated to its first 40 characters. Extensions may provide explicit text. Extension authors should not include sensitive data; model replies and tool output are never sent automatically.
 
 | Notification field (`notify`) | Default | Behavior |
 | --- | --- | --- |

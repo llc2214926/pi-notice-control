@@ -9,6 +9,9 @@
     "extensions": ["./index.ts"]
   },
   "files": ["index.ts", "rules.ts", "tool-display.ts", "tool-groups.ts", "code-blocks.ts", "notify.ts", "notice-control.example.json", "README.md"],
+  "dependencies": {
+    "node-notifier": "10.0.1"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=1.8.0",
     "@earendil-works/pi-tui": ">=1.8.0"
