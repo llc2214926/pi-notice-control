@@ -38,6 +38,7 @@ function notificationAction(): { execute: string } | { activate: string } | unde
           return
         end if
       end repeat
+    end repeat
   end repeat
   activate
 end tell`;
